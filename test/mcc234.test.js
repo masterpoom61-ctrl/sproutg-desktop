@@ -151,6 +151,34 @@ test('MCC masks the number, copies all 16 digits, and preserves the whole G valu
   pan.dispatch('click');
   wholeCell.dispatch('click');
   assert.deepEqual(copied, ['1234567890123456', raw]);
+
+  vm.runInContext(slice('  function renderBFRow(', '  function renderYouTubeRow('), context);
+  context.editMode = false;
+  const container = context.document.createElement('div');
+  context.renderBFRow(container, { BF:{ label:'Карта O1', value:raw } });
+  const [label, grid] = container.children[0].children;
+  assert.equal(label.textContent, 'Карта O1');
+  assert.equal(grid.className, 'mccCardDataGrid');
+  assert.equal(grid.children.length, 3);
+  assert.equal(grid.children[0].children.map(el=>el.textContent).join(''), '**** **** **** 3456');
+  for(const button of grid.children){
+    assert.equal(button.dataset.col, 'BF');
+    button.dispatch('click');
+  }
+  assert.deepEqual(copied.slice(2), ['1234567890123456', '12/28', '987']);
+
+  context.editMode = true;
+  context.current = {row:7,profileName:'example'};
+  context.toast = ()=>{};
+  context.getTabKey = row=>row;
+  const saves = [];
+  context.saveCellInstant = (...args)=>saves.push(args);
+  context.renderBFRow(container, { BF:{ value:raw } });
+  const inputs = container.children[1].children[1].children;
+  assert.deepEqual(inputs.map(el=>el.value), ['1234567890123456', '12/28', '987']);
+  inputs[1].value = '04/30';
+  inputs[1].dispatch('blur');
+  assert.deepEqual(saves[0].slice(0,3), ['7', 'BF', '1234567890123456 04/30 987']);
 });
 
 test('desktop calendar dates accept two and four digit years without shifting the day', ()=>{

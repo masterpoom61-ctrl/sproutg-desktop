@@ -52,6 +52,15 @@ function createManager() {
   });
 }
 
+test("full MCC search waits for the original execution, projections retain normal retry defaults", () => {
+  const request = (payload, opts) => BridgeManager.prototype.callApi.call({ request: item => item }, "mcc.profile", payload, opts);
+  assert.equal(request({profileName:"P"}).timeoutMs, 90000);
+  assert.equal(request({profileName:"P"}).retries, 0);
+  assert.equal(request({profileName:"P", fields:["J"]}).timeoutMs, 30000);
+  assert.equal(request({profileName:"P", fields:["J"]}).retries, 1);
+  assert.equal(request({profileName:"P"}, {timeoutMs:8000}).timeoutMs, 8000);
+});
+
 function createFrame(processId, routingId) {
   const sent = [];
   return {

@@ -6,6 +6,7 @@ const { isReadAction } = require('../shared/actions');
 
 const DEFAULT_TIMEOUT_MS = 30000;
 const READ_RETRIES = 1;
+const FULL_MCC_TIMEOUT_MS = 90000;
 const MAX_INFLIGHT = 6;
 const FRAME_RELAY_NAME = '__sproutgNativeBridge230';
 const FRAME_RELAY_MARKER = '__sproutgNativeBridge230Installed';
@@ -658,15 +659,16 @@ class BridgeManager extends EventEmitter {
   }
 
   callApi(action, payload = {}, opts = {}) {
+    const fullMccRead = action === 'mcc.profile' && !payload?.fields;
     return this.request({
       type: 'API_CALL',
       action,
       payload,
       onLateResult:opts.onLateResult,
-      timeoutMs: opts.timeoutMs || DEFAULT_TIMEOUT_MS,
+      timeoutMs: opts.timeoutMs || (fullMccRead ? FULL_MCC_TIMEOUT_MS : DEFAULT_TIMEOUT_MS),
       queueTimeoutMs: opts.queueTimeoutMs,
       minBridgeVersion: opts.minBridgeVersion,
-      retries: opts.retries ?? (isReadAction(action) ? READ_RETRIES : 0)
+      retries: opts.retries ?? (isReadAction(action) && !fullMccRead ? READ_RETRIES : 0)
     });
   }
 

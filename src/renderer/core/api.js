@@ -393,17 +393,10 @@
         if (cacheContext.generation === readGeneration(action)) {
           storeReadCache(cacheContext.key, action, res);
         }
-      } else if (cacheContext?.useCache && res && res.ok === false) {
-        const stale = staleFallback(cacheContext.staleEntry, res);
-        if (stale) return stale;
       }
       return res;
     } catch (error) {
       updateDurableFailure(action, payload, normalizeError(error), durableAttempt);
-      if (cacheContext?.useCache) {
-        const stale = staleFallback(cacheContext.staleEntry, error);
-        if (stale) return stale;
-      }
       throw error;
     }
   }
@@ -413,7 +406,7 @@
     const useCache = requestOpts.cache !== false && READ_ACTIONS.has(action);
     const key = useCache ? cacheKey(action, payload) : '';
     let staleEntry = null;
-    if (useCache) {
+    if (useCache && !requestOpts.fresh) {
       const cached = readCacheState(key);
       if (cached.fresh) return cached.fresh.value;
       staleEntry = cached.stale;
@@ -429,31 +422,25 @@
         return await performApiCall(action, payload, requestOpts, { useCache: false });
       }
 
-      const currentFlight = inflightReads.get(key);
-      if (currentFlight && currentFlight.generation === readGeneration(action)) {
-        return await currentFlight.promise;
-      }
-
       const generation = readGeneration(action);
-      const flight = {
-        generation,
-        promise: performApiCall(action, payload, requestOpts, {
-          useCache: true,
-          key,
-          staleEntry,
-          generation
-        })
-      };
-      inflightReads.set(key, flight);
-      flight.promise.then(
-        () => {
+      let flight = inflightReads.get(key);
+      if (!flight || flight.generation !== generation) {
+        flight = {
+          generation,
+          promise: performApiCall(action, payload, requestOpts, { useCache, key, generation })
+        };
+        inflightReads.set(key, flight);
+        const clearFlight = () => {
           if (inflightReads.get(key) === flight) inflightReads.delete(key);
-        },
-        () => {
-          if (inflightReads.get(key) === flight) inflightReads.delete(key);
-        }
-      );
-      return await flight.promise;
+        };
+        flight.promise.then(clearFlight, clearFlight);
+      }
+      const result = await flight.promise;
+      return result?.ok === false ? (staleFallback(staleEntry, result) || result) : result;
+    } catch (error) {
+      const stale = staleFallback(staleEntry, error);
+      if (stale) return stale;
+      throw error;
     } finally {
       if (mutation) setMutationPending(-1);
       setLoading(-1, profileRequest);
@@ -483,6 +470,17 @@
     if (!spec) return { ok: false, error: `Unknown legacy API method: ${name}`, code: 'UNKNOWN_LEGACY_METHOD' };
     const opts = name === 'addCompanyRow' ? { cache: false, timeoutMs: 60000 } : {};
     const payload = spec.payload(Array.from(args || []));
+    if (name === 'getMccProfile') {
+      try {
+        const result = await callApi(spec.action, payload, { fresh: true });
+        if (!result?.ok) return result;
+        // Tabs edit their own copy of a profile obtained by a shared read.
+        return { ok: true, ...structuredClone(result.data), version: result.version, ts: result.ts,
+          ...(result.revisions ? { revisions: result.revisions } : {}) };
+      } catch (error) {
+        return normalizeError(error);
+      }
+    }
     const durableAttempt = beginDurableAttempt(spec.action, payload);
     const mutation = !READ_ACTIONS.has(spec.action);
     const profileRequest = isProfileRead(spec.action);

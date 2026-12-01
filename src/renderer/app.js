@@ -168,7 +168,7 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
   applyDesktopSettings(s || { theme: 'dark-classic' });
 })();
 
-  const APP_VERSION = '2.4.2';
+  const APP_VERSION = '2.4.3';
   const PAGE_KEY = 'FarmA.page';
   const HOME_RETURN_KEY = 'FarmA.homeReturnPage';
   const THEME_KEY = 'sproutg.theme';
@@ -573,7 +573,7 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
         return values.join(' ').trim();
       };
       const apply = (value)=>{
-        const parts = splitBF(value);
+        const parts = splitMccCell(value);
         if(bfInputs[0]) bfInputs[0].value = parts.p1;
         if(bfInputs[1]) bfInputs[1].value = parts.p2;
         if(bfInputs[2]) bfInputs[2].value = parts.p3;
@@ -4323,18 +4323,6 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
   }
 
   // ---------- Special rows builders ----------
-  function splitBF(raw){
-    const s = String(raw||'').trim().replace(/\s+/g,' ');
-    if(!s) return {p1:'',p2:'',p3:''};
-    const m = s.match(/(\d{16})\s+(\d{2}\/\d{2})\s+(\d{3})/);
-    if(m) return {p1:m[1], p2:m[2], p3:m[3]};
-    const digits = s.replace(/[^\d]/g,'');
-    const exp = (s.match(/\d{2}\/\d{2}/) || [])[0] || '';
-    let p1 = digits.slice(0,16);
-    let p3 = digits.length>=19 ? digits.slice(-3) : '';
-    return {p1, p2:exp, p3};
-  }
-
   function renderCompanyRow(fieldsWrap, fieldMap){
     const fBH = fieldMap['BH'];
     const labelText = (fBH?.label && String(fBH.label).trim()) ? fBH.label : 'Компания';
@@ -4464,8 +4452,12 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
   function renderBFRow(fieldsWrap, fieldMap){
     const fBF = fieldMap['BF'];
     if(!fBF) return;
-    const labelText = (fBF?.label && String(fBF.label).trim()) ? fBF.label : 'BF';
-    const parts = splitBF(fBF?.value);
+    const labelText = (fBF?.label && String(fBF.label).trim()) ? fBF.label : 'Карта';
+    if(!editMode){
+      fieldsWrap.appendChild(mccBuildCardDataRow(fBF.value, 'BF', labelText));
+      return;
+    }
+    const parts = splitMccCell(fBF.value);
 
     const row=document.createElement('div');
     row.className='field';
@@ -4478,48 +4470,33 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
     const grid=document.createElement('div');
     grid.className='bfRow';
 
-    const makeBtn = (txt, auto=false)=>{
-      const b=document.createElement('button');
-      b.type='button';
-      b.className=('btn value centerText ' + (auto?'bfAuto':'')).trim();
-      b.textContent=txt;
-      b.addEventListener('click', ()=>copyText(txt));
-      return b;
+    const i1=document.createElement('input'); i1.type='text'; i1.className='value centerText'; i1.value=parts.p1;
+    const i2=document.createElement('input'); i2.type='text'; i2.className='value centerText bfAuto'; i2.value=parts.p2;
+    const i3=document.createElement('input'); i3.type='text'; i3.className='value centerText bfAuto'; i3.value=parts.p3;
+    const rowNum = String(current?.row || '');
+    const profileName = current?.profileName || '';
+    for(const el of [i1,i2,i3]){
+      el.dataset.row = rowNum;
+      el.dataset.col = 'BF';
+    }
+
+    const commit = ()=>{
+      const p1=String(i1.value||'').trim();
+      const p2=String(i2.value||'').trim();
+      const p3=String(i3.value||'').trim();
+      const combined = [p1,p2,p3].filter(x=>x.length).join(' ').trim();
+      fBF.value = combined;
+
+      toast('Сохранение…');
+      saveCellInstant(rowNum, 'BF', combined, ()=>toast('Сохранено'), (err)=>toast(err||'Ошибка'), { tabKey: getTabKey(rowNum), profileName });
     };
 
-    if(editMode){
-      const i1=document.createElement('input'); i1.type='text'; i1.className='value centerText'; i1.value=parts.p1;
-      const i2=document.createElement('input'); i2.type='text'; i2.className='value centerText bfAuto'; i2.value=parts.p2;
-      const i3=document.createElement('input'); i3.type='text'; i3.className='value centerText bfAuto'; i3.value=parts.p3;
-      const rowNum = String(current?.row || '');
-      const profileName = current?.profileName || '';
-      for(const el of [i1,i2,i3]){
-        el.dataset.row = rowNum;
-        el.dataset.col = 'BF';
-      }
-
-      const commit = ()=>{
-        const p1=String(i1.value||'').trim();
-        const p2=String(i2.value||'').trim();
-        const p3=String(i3.value||'').trim();
-        const combined = [p1,p2,p3].filter(x=>x.length).join(' ').trim();
-        fBF.value = combined;
-
-        toast('Сохранение…');
-        saveCellInstant(rowNum, 'BF', combined, ()=>toast('Сохранено'), (err)=>toast(err||'Ошибка'), { tabKey: getTabKey(rowNum), profileName });
-      };
-
-      for(const el of [i1,i2,i3]){
-        el.addEventListener('blur', commit);
-        el.addEventListener('keydown',(e)=>{ if(e.key==='Enter'){ e.preventDefault(); el.blur(); }});
-      }
-
-      grid.appendChild(i1); grid.appendChild(i2); grid.appendChild(i3);
-    } else {
-      grid.appendChild(makeBtn(parts.p1, false));
-      grid.appendChild(makeBtn(parts.p2, true));
-      grid.appendChild(makeBtn(parts.p3, true));
+    for(const el of [i1,i2,i3]){
+      el.addEventListener('blur', commit);
+      el.addEventListener('keydown',(e)=>{ if(e.key==='Enter'){ e.preventDefault(); el.blur(); }});
     }
+
+    grid.appendChild(i1); grid.appendChild(i2); grid.appendChild(i3);
 
     row.appendChild(label);
     row.appendChild(grid);
@@ -8134,16 +8111,16 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
     return { p1, p2:exp, p3 };
   }
 
-  function mccBuildCardDataRow(raw){
+  function mccBuildCardDataRow(raw, col = 'G', labelText = mccGetLabel('G') || 'Карта'){
     const split = splitMccCell(raw);
     const row = document.createElement('div');
     row.className = 'field';
     const label = document.createElement('div');
     label.className = 'label';
-    label.textContent = mccGetLabel('G') || 'Карта';
+    label.textContent = labelText;
     const grid = document.createElement('div');
     grid.className = 'mccCardDataGrid';
-    const number = mccBuildButton('', 'G', false, split.p1);
+    const number = mccBuildButton('', col, false, split.p1);
     number.classList.add('mccCardNumber');
     if(split.p1.length === 16){
       const mask = document.createElement('span');
@@ -8160,8 +8137,8 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
     number.title = 'Скопировать номер карты';
     number.disabled = !split.p1;
     grid.appendChild(number);
-    grid.appendChild(mccBuildButton(split.p2, 'G'));
-    grid.appendChild(mccBuildButton(split.p3, 'G'));
+    grid.appendChild(mccBuildButton(split.p2, col));
+    grid.appendChild(mccBuildButton(split.p3, col));
     row.append(label, grid);
     return row;
   }

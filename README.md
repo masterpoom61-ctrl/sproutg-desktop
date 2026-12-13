@@ -1,6 +1,6 @@
-# SproutG v2.0.2
+# SproutG 3.0.0
 
-Electron desktop app for SproutG. The main SproutG interface is rendered locally, while Apps Script is used as `SproutG.Web`: a hidden bridge/API layer for Google Sheets, ScriptProperties, CacheService, LockService and SMSPool.
+The [native Rust core](v3/core/src/lib.rs) handles queue decisions, value normalization, receipt checks, the local write journal, request priorities and scoring. Electron hosts the local interface, Google session and GitHub updater. SproutG.Web serves the Sheets API through Apps Script.
 
 ## What Changed In v2.0.2
 
@@ -56,8 +56,11 @@ Electron desktop app for SproutG. The main SproutG interface is rendered locally
 
 ## Development
 
+Use Node.js 22 or newer and stable Rust with Cargo and rustfmt. GitHub builds use Windows x64 MSVC. No Rust toolchain is required on the user's computer.
+
 ```bash
-npm install
+npm ci
+npm test
 npm start
 ```
 
@@ -66,23 +69,14 @@ On first launch, paste the Apps Script Web App deploy URL or deploy ID. The stor
 ## Windows Build
 
 ```bash
-npm install
-npm run dist:win
+npm run dist:win -- --publish never
+npm run check:update
+node scripts/validate-release.js --dir dist --tag v3.0.0
 ```
 
 ## Release With GitHub Auto-Update
 
-The release workflow is still triggered by tags matching `v*.*.*`.
-
-```bash
-git add .
-git commit -m "Release SproutG v2.0.2"
-git tag v2.0.2
-git push origin main
-git push origin v2.0.2
-```
-
-GitHub Actions runs `npm run dist:win:publish`. `electron-builder` publishes the installer and `latest.yml` to GitHub Releases.
+The [release workflow](.github/workflows/release.yml) is triggered by a stable version tag matching the package. It builds the Rust module and NSIS installer, simulates a 2.4.3 update and verifies the installer, blockmap and `latest.yml` before publishing a GitHub Release as Latest. A push of the release tag starts publication. Keep the private Apps Script export and local user files outside the release.
 
 ## Compatibility Notes
 

@@ -6,10 +6,12 @@ const fs = require('fs');
 const os = require('os');
 const crypto = require('crypto');
 const Store = require('electron-store');
+const core = require('./main/rustCore');
 const { BridgeManager } = require('./main/bridgeManager');
 const { registerApiIpc } = require('./main/apiIpc');
 const { MutationRegistry } = require('./main/mutationRegistry');
 const { createRollbackBackup } = require('./main/rollbackBackup');
+const { preservePreV3 } = require('./main/upgrade');
 const { prepareStoreBootstrap } = require('./main/storeRecovery');
 const { saveWorkSession, loadWorkSession } = require('./main/workSessionStore');
 const { nativeWindowBounds, validRect, displayLayoutKey } = require('./main/windowPlacement');
@@ -43,6 +45,7 @@ const STORE_DEFAULTS = {
 };
 let storeBootstrap;
 try {
+  if (app.isPackaged) preservePreV3(USER_DATA_DIR,core.version);
   storeBootstrap = prepareStoreBootstrap({
     userDataDir:USER_DATA_DIR,
     baseName:'sproutg-desktop',
@@ -394,6 +397,7 @@ function configureAutoUpdater(){
 
   autoUpdater.autoDownload = false;
   autoUpdater.autoInstallOnAppQuit = false;
+  autoUpdater.disableWebInstaller = true;
   autoUpdater.allowPrerelease = cfg.allowPrerelease;
   if (cfg.channel) autoUpdater.channel = cfg.channel;
   // Setting the channel enables downgrades in electron-updater.
@@ -402,7 +406,7 @@ function configureAutoUpdater(){
   if (cfg.provider === 'github' && !isPlaceholderValue(cfg.owner) && !isPlaceholderValue(cfg.repo)) {
     const feed = { provider: 'github', owner: cfg.owner, repo: cfg.repo, private: cfg.private };
     const token = process.env.GH_TOKEN || process.env.GITHUB_TOKEN;
-    if (token) feed.token = token;
+    if (cfg.private && token) feed.token = token;
     autoUpdater.setFeedURL(feed);
   }
 
@@ -461,7 +465,8 @@ async function checkForUpdates(manual, mode){
   if (!app.isPackaged) {
     return setUpdateState({ status: 'dev', message: 'Проверка обновлений работает только в установленной Windows-сборке', error: null });
   }
-  if (updaterCheckInFlight) return updateState;
+  if (updaterCheckInFlight || updateState.downloaded ||
+      ['downloading','install-waiting'].includes(updateState.status)) return updateState;
   if (!configureAutoUpdater()) return updateState;
 
   updaterCheckInFlight = true;
@@ -520,9 +525,16 @@ async function installDownloadedUpdate(){
     });
   }
   setUpdateState({ status:'install-waiting', message:'Проверяем, что все данные сохранены...', error:null, progress:null });
-  const pending = writeQueueController
-    ? await writeQueueController.drain(60000)
-    : await waitForPendingWrites(60000);
+  let pending;
+  try {
+    pending = writeQueueController
+      ? await writeQueueController.drain(60000)
+      : await waitForPendingWrites(60000);
+  } catch (error) {
+    releaseWriteBarrier(barrier.barrierToken);
+    return setUpdateState({status:'error',message:'Не удалось проверить сохранение перед обновлением',
+      error:error?.message || String(error),progress:null});
+  }
   if (pending > 0) {
     releaseWriteBarrier(barrier.barrierToken);
     return setUpdateState({
@@ -534,8 +546,8 @@ async function installDownloadedUpdate(){
   }
   try { await flushGoogleSession(); } catch (_error) {}
   try {
-    await saveMainWindowBounds();
     installBarrierToken = barrier.barrierToken;
+    await saveMainWindowBounds();
     quitApproved = true;
     clearTimeout(installBarrierWatchdog);
     installBarrierWatchdog = setTimeout(() => {
@@ -969,11 +981,6 @@ function getStorageInfo(){
   };
 }
 
-function setPoints(points){
-  store.set('points', points);
-  return points;
-}
-
 function dateKeyFromTs(ts){
   const d = new Date(Number(ts) || Date.now());
   const y = d.getFullYear();
@@ -982,202 +989,40 @@ function dateKeyFromTs(ts){
   return `${y}-${m}-${day}`;
 }
 
-function normalizeText(v){
-  return String(v || '').trim().toLowerCase().replace(/\s+/g,' ');
-}
-
-function getStatusState(){
-  return store.get('statusState') || {};
-}
-function setStatusState(state){
-  store.set('statusState', state || {});
-  return state;
-}
-
-function normalizeValue(v){
-  return String(v ?? '').replace(/\u00A0/g,' ').trim();
-}
-
-function makeStateKey(payload){
-  const explicit = String(payload?.dedupeKey || payload?.eventId || '').trim();
-  if (explicit) return explicit;
-  const page = String(payload?.page || '').toUpperCase();
-  const group = normalizeText(payload?.group);
-  const col = String(payload?.col || '').trim().toUpperCase();
-  const row = String(payload?.row ?? '').trim();
-  const action = normalizeText(payload?.action || payload?.event || payload?.kind || '');
-  const profile = normalizeText(payload?.profile || payload?.account || payload?.accountId || payload?.profileId || '');
-  const dateRef = normalizeText(payload?.date || payload?.day || '');
-  return page + '|' + group + '|' + col + '|' + row + '|' + action + '|' + profile + '|' + dateRef;
-}
-
-function useV202Rules(payload){
-  const key = dateKeyFromTs(payload?.ts || Date.now());
-  return key >= '2026-06-01';
-}
-
-function classifyWork(payload, valueRaw){
-  const pageN = String(payload?.page || '').toUpperCase();
-  const group = payload?.group;
-  const grp = normalizeText(group);
-  const vRaw = normalizeValue(valueRaw);
-  const v = normalizeText(vRaw);
-  const actionText = normalizeText(payload?.action || payload?.event || payload?.kind || '');
-  const isAppealAction = actionText.includes('апел') && (actionText.includes('готов') || actionText.includes('done') || actionText.includes('complete'));
-
-  const plus = vRaw.trim() === '+';
-  const isSuccess = v === 'успешно';
-  const isReject  = v === 'отказ';
-  const isNumC = /номер\s*[сc]\s*(1|2)/i.test(vRaw);
-  const isMini = grp.includes('мини');
-  const isAppeal = grp.includes('апел');
-  const isAccMcc = (pageN === 'MCC' && grp.includes('аккаунт') && grp.includes('mcc'));
-  const v202 = useV202Rules(payload);
-  const verificationSuccessPoints = v202 ? 40 : 50;
-  const verificationRejectPoints = v202 ? 0 : 10;
-  const mccPlusPoints = v202 ? 80 : 100;
-
-  if (pageN === 'O1'){
-    if (grp.includes('аккаунт') && isNumC) return { type: 'Аккаунт (O1)', points: 60, clicks: 1 };
-    if (grp.includes('ads') && grp.includes('видео') && plus) return { type: 'Ads Видео (O1)', points: 25, clicks: 1 };
-    if (grp.includes('платеж') && plus) return { type: 'Платежка (O1)', points: 50, clicks: 1 };
-    if (grp.includes('речек') && plus) return { type: 'Речек (O1)', points: 10, clicks: 1 };
-    if ((grp === 'рк' || grp.includes(' рк') || grp.includes('рк ')) && plus) return { type: 'РК (O1)', points: 20, clicks: 1 };
-    if (grp.includes('вериф') && (isSuccess || isReject)) return { type: 'Верификации (O1+MCC)', points: (isSuccess ? verificationSuccessPoints : verificationRejectPoints), clicks: isSuccess ? 1 : (v202 ? 0 : 1) };
-    if ((isAppeal && plus) || isAppealAction) return { type: 'Апелляции O1', points: 25, clicks: 1 };
-    if (isMini && plus) return { type: 'Мини (O1+MCC)', points: 25, clicks: 1 };
-  }
-
-  if (pageN === 'MCC'){
-    if (isAccMcc){
-      if (plus) return { type: 'Аккаунт MCC (MCC)', points: mccPlusPoints, clicks: 1 };
-      if (v === 'вышел') return { type: 'Аккаунт MCC (MCC)', points: 50, clicks: 1 };
-      if (v.replace(/\s+/g,'') === 'вышел/невышел' || v === 'вышел/не вышел' || v === 'не вышел') return { type: 'Аккаунт MCC (MCC)', points: 25, clicks: 1 };
-    }
-    if (grp.includes('речек') && plus) return { type: 'Речек (MCC)', points: 10, clicks: 1 };
-    if (grp.includes('вериф') && (isSuccess || isReject)) return { type: 'Верификации (O1+MCC)', points: (isSuccess ? verificationSuccessPoints : verificationRejectPoints), clicks: isSuccess ? 1 : (v202 ? 0 : 1) };
-    if ((isAppeal && plus) || isAppealAction) return { type: 'Апелляции MCC', points: 25, clicks: 1 };
-    if (isMini && plus) return { type: 'Мини (O1+MCC)', points: 25, clicks: 1 };
-  }
-
-  return null;
-}
-
-function scoreFor(payload, value){
-  const info = classifyWork(payload, value);
-  if (!info) return { points: 0, clicks: 0, type: null };
-  return { points: Number(info.points||0), clicks: Number(info.clicks||0), type: info.type || null };
-}
-
-function applyEventWithAntiCheat(payload){
-  if (!payload || typeof payload !== 'object') return null;
-
-  if (payload.kind === 'extra-work' || payload.workType || Object.prototype.hasOwnProperty.call(payload, 'deltaClicks')) {
-    const deltaPoints = Number(payload.deltaPoints ?? payload.delta ?? 0);
-    const deltaClicks = Number(payload.deltaClicks ?? payload.count ?? 0);
-    if (!deltaPoints && !deltaClicks) return null;
-    const type = String(payload.workType || payload.key || 'custom').trim() || 'custom';
-    return { deltaPoints, deltaClicks, newScore: { type }, oldScore: { type } };
-  }
-
-  if (typeof payload.delta === 'number' && payload.delta !== 0) {
-    return { deltaPoints: payload.delta, deltaClicks: 0, newScore: { type: payload.key || 'custom' }, oldScore: { type: payload.key || 'custom' } };
-  }
-
-  const key = makeStateKey(payload);
-  const state = getStatusState();
-
-  const newValue = normalizeValue(payload.newValue ?? payload.value ?? '');
-  const oldValueFromPayload = (payload.oldValue !== undefined) ? normalizeValue(payload.oldValue) : null;
-  const prevValue = (oldValueFromPayload !== null) ? oldValueFromPayload : normalizeValue(state[key] ?? '');
-
-  state[key] = newValue;
-  setStatusState(state);
-
-  const newScore = scoreFor(payload, newValue);
-  const oldScore = scoreFor(payload, prevValue);
-
-  let deltaPoints = newScore.points - oldScore.points;
-  let deltaClicks = newScore.clicks - oldScore.clicks;
-
-  // Exception: MCC Account MCC + -> Вышел should NOT subtract 100
-  try{
-    const pageN = String(payload.page || '').toUpperCase();
-    const grp = normalizeText(payload.group);
-    const oldV = normalizeValue(prevValue);
-    const newVn = normalizeText(newValue);
-    const isAccMcc = (pageN === 'MCC' && grp.includes('аккаунт') && grp.includes('mcc'));
-    if (isAccMcc && oldV.trim() === '+' && newVn === 'вышел'){
-      deltaPoints = newScore.points;
-      deltaClicks = newScore.clicks;
-    }
-  }catch(e){}
-
-  
-// Work-clicks: count not only new completions, but also upgrades/downgrades between scoring states.
-// This fixes cases like "Отказ -> Успешно" where points change but clicks stayed 0.
-if (deltaClicks === 0 && deltaPoints !== 0) {
-  const ns = newScore || {};
-  const os = oldScore || {};
-  if ((ns.clicks||0) > 0 && (os.clicks||0) > 0) {
-    deltaClicks = deltaPoints > 0 ? 1 : -1;
-  }
-}
-
-  if (deltaPoints === 0 && deltaClicks === 0) return null;
-  return { deltaPoints, deltaClicks, newScore, oldScore };
-}
-
-
 function addPoints(payload){
-  const res = applyEventWithAntiCheat(payload);
-  if (!res) return null;
-
+  if (!payload || typeof payload !== 'object') return null;
+  const ts = Number(payload.ts) || Date.now();
+  const when = new Date(ts);
+  const day = dateKeyFromTs(ts);
+  const slot = Math.floor((when.getHours()*60+when.getMinutes())/20);
   const points = getPoints();
-  const days = points.days || {};
-  const workDays = points.workDays || {};
-
-  const k = dateKeyFromTs(payload?.ts || Date.now());
-
-  if (!days[k]) days[k] = { total: 0, byKey: {} };
-  if (!workDays[k]) workDays[k] = { total: 0, byType: {} };
-  if (!workDays[k].slots) workDays[k].slots = {};
-
-  days[k].total = Number(days[k].total || 0) + Number(res.deltaPoints || 0);
-
-  const bucket = res.newScore?.type || payload?.key || 'custom';
-  days[k].byKey[bucket] = Number(days[k].byKey[bucket] || 0) + Number(res.deltaPoints || 0);
-
-  workDays[k].total = Number(workDays[k].total || 0) + Number(res.deltaClicks || 0);
-  const t = res.newScore?.type;
-  if (t){
-    workDays[k].byType[t] = Number(workDays[k].byType[t] || 0) + Number(res.deltaClicks || 0);
-    const eventDate = new Date(Number(payload?.ts) || Date.now());
-    const slot = Math.max(0, Math.min(71, Math.floor(((eventDate.getHours() * 60) + eventDate.getMinutes()) / 20)));
-    if (!workDays[k].slots[slot]) workDays[k].slots[slot] = { total: 0, byType: {} };
-    workDays[k].slots[slot].total = Number(workDays[k].slots[slot].total || 0) + Number(res.deltaClicks || 0);
-    workDays[k].slots[slot].byType[t] = Number(workDays[k].slots[slot].byType[t] || 0) + Number(res.deltaClicks || 0);
+  const statusState = store.get('statusState') || {};
+  const key = core.run('scoreKey',payload);
+  const result = core.run('score',{
+    payload,day,slot,daily:points.days[day],work:points.workDays[day],
+    previous:Object.hasOwn(statusState,key) ? statusState[key] : null
+  });
+  const updates = {};
+  if (result.value != null && statusState[key] !== result.value) {
+    Object.defineProperty(statusState,key,{value:result.value,writable:true,configurable:true,enumerable:true});
+    updates.statusState = statusState;
   }
-
-  points.days = days;
-  points.workDays = workDays;
-  setPoints(points);
-
-  if (statsWindow && !statsWindow.isDestroyed()) {
-    statsWindow.webContents.send('sproutg:points-updated', points);
+  if (result.daily) {
+    points.days[day] = result.daily;
+    points.workDays[day] = result.work;
+    updates.points = points;
   }
+  // The remembered status and totals must be committed together.
+  if (Object.keys(updates).length) store.set(updates);
+  if (!result.daily) return null;
+  safeSend(statsWindow, 'sproutg:points-updated', points);
   safeSend(mainWindow, 'sproutg:points-updated', points);
   safeSend(mainWindow, 'sproutg:points-delta', {
-    delta: Number(res.deltaPoints || 0),
-    clicks: Number(res.deltaClicks || 0),
-    type: res.newScore?.type || payload?.key || 'custom',
-    dayKey: k,
-    todayTotal: Number(days[k]?.total || 0),
-    ts: Number(payload?.ts) || Date.now()
+    delta:result.delta,clicks:result.clicks,type:result.type,
+    dayKey:day,todayTotal:result.daily.total,ts
   });
   return points;
 }
-
 
 function setSettings(partial){
   const cur = getSettings();
@@ -2016,6 +1861,7 @@ app.whenReady().then(() => {
   bridgeManager.on('state', (state) => { if (state?.status === 'ready') flushGoogleSession(); });
   writeQueueController = registerApiIpc(ipcMain, bridgeManager, store, {
     walPath:DURABLE_WAL_PATH,
+    commitStore: updates => store.set(updates),
     getEndpointKey: () => bridgeManager?.getEndpointKey?.() || getWebUrl() || '',
     isWriteGateClosed: () => writeGateClosed,
     getStorageIntegrity:() => publicStorageIntegrity(),
@@ -2132,9 +1978,11 @@ ipcMain.handle('sproutg:get-work-session', (event) => {
   if(event.sender !== mainWindow?.webContents) return null;
   return loadWorkSession(path.join(USER_DATA_DIR, 'work-session.json'), bridgeManager?.url || getWebUrl());
 });
-ipcMain.on('sproutg:save-work-session', (event, snapshot) => {
+ipcMain.on('sproutg:save-work-session', (event, snapshot, scope) => {
   if(event.sender !== mainWindow?.webContents) return;
-  try { saveWorkSession(path.join(USER_DATA_DIR, 'work-session.json'), bridgeManager?.url || getWebUrl(), snapshot); }
+  const endpoint = bridgeManager?.getEndpointKey() || getWebUrl();
+  if (!endpoint || scope !== core.checksum(endpoint)) return;
+  try { saveWorkSession(path.join(USER_DATA_DIR, 'work-session.json'), endpoint, snapshot); }
   catch(error) { console.error('[SproutG] Cannot save work session', error); }
 });
 ipcMain.handle('sproutg:get-storage-integrity', () => publicStorageIntegrity());
@@ -2144,7 +1992,12 @@ ipcMain.handle('sproutg:download-update', () => downloadUpdate());
 ipcMain.handle('sproutg:install-update', () => installDownloadedUpdate());
 ipcMain.handle('sproutg:get-rollback-info', () => getRollbackInfo(false));
 ipcMain.handle('sproutg:rollback-update', () => rollbackToPreviousVersion());
-ipcMain.handle('sproutg:get-settings', () => getSettings());
+ipcMain.handle('sproutg:get-settings', event => {
+  const settings = getSettings();
+  if(event.sender !== mainWindow?.webContents) return settings;
+  const endpoint = bridgeManager?.getEndpointKey() || getWebUrl();
+  return {...settings,tabScope:endpoint ? core.checksum(endpoint) : ''};
+});
 ipcMain.handle('sproutg:set-setting', (_e, partial) => { const n = setSettings(partial); applySettings(n); return getSettings(); });
 ipcMain.handle('sproutg:choose-custom-theme-bg', () => chooseCustomThemeBackground());
 ipcMain.handle('sproutg:zoom', (_e, dir) => zoom(dir));
@@ -2221,7 +2074,8 @@ ipcMain.handle('sproutg:open-bridge-login', () => openBridgeLoginWindow());
 ipcMain.handle('sproutg:set-web-url', async (_e, input) => {
   const url = normalizeWebUrl(input);
   if (!url) return { ok:false, error:'Неверный URL или ID' };
-  const initialEndpointBinding = !getWebUrl();
+  const previousUrl = getWebUrl();
+  const initialEndpointBinding = !previousUrl;
   const barrier = await beginWriteBarrier('change-endpoint', 30000, {
     allowDurableFailures:initialEndpointBinding
   });
@@ -2253,6 +2107,12 @@ ipcMain.handle('sproutg:set-web-url', async (_e, input) => {
     }
     store.set('web.url', url);
     if (bridgeManager) loadWeb(url);
+    if (previousUrl !== url && mainWindow && !mainWindow.isDestroyed()) {
+      // Discard in-memory profiles and outstanding old-book callbacks.
+      // The write barrier has already persisted local drafts.
+      mainWindow.webContents.reload();
+      if (companyWindow && !companyWindow.isDestroyed()) companyWindow.webContents.reload();
+    }
     if (urlWindow && !urlWindow.isDestroyed()) urlWindow.close();
     return { ok:true, url };
   } finally {

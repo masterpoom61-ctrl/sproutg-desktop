@@ -224,6 +224,10 @@ function inspectAuthenticode(installerPath) {
   }
 
   const script = [
+    // PowerShell 7 may pass incompatible modules to Windows PowerShell 5.
+    // Resolve the built-in Security module in the actual signature checker.
+    "$env:PSModulePath = $PSHOME + '\\Modules'",
+    "$ErrorActionPreference = 'Stop'",
     "$utf8 = New-Object System.Text.UTF8Encoding($false)",
     "[Console]::OutputEncoding = $utf8",
     "$OutputEncoding = $utf8",

@@ -163,12 +163,13 @@ window.sproutg.onThemeColors((p) => {
 
 window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
 
-(async () => {
-  const s = await window.sproutg.getSettings();
+const initialDesktopSettings = window.sproutg.getSettings().catch(()=>null);
+initialDesktopSettings.then(s=>{
   applyDesktopSettings(s || { theme: 'dark-classic' });
-})();
+});
 
-  const APP_VERSION = '2.4.3';
+  const APP_VERSION = '3.0.0';
+  document.getElementById('homeVersion').textContent = 'v' + APP_VERSION;
   const PAGE_KEY = 'FarmA.page';
   const HOME_RETURN_KEY = 'FarmA.homeReturnPage';
   const THEME_KEY = 'sproutg.theme';
@@ -192,9 +193,6 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
   let workCache = { mode: null, groups: {} };
   const workCollapsed = {};
   let activeWorkState = null;
-
-  let mccStageFilterState = { stage: 'D', from: '', to: '', items: [], active: false };
-  let mccWorkFilterState = { mode: null, items: [], collapsed: {}, active: false };
 
   const _saveState = new Map();
   let totpInterval = null;
@@ -249,7 +247,6 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
   const O1_SAVE_TIMEOUT_MS = 30000;
   const MCC_SAVE_TIMEOUT_MS = 30000;
   const PENDING_REPLAY_AFTER_FAILURE_MS = 180;
-  const MCC_BULK_TAB_WINDOW_LIMIT = 24;
   const O1_PROFILE_BATCH_SIZE = 8;
   const O1_REFRESH_COLS = new Set(['AZ','BI','BW','CF','BA','BJ','BP','BX','CG','BO','AE','O','AQ','BC','BN','BQ','BZ','D']);
   const _o1RowPendingWrites = new Map();
@@ -1499,11 +1496,8 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
   const mccProfileTabMap = new Map();
   const mccProfileCache = new Map();
   let mccActiveProfileKey = '';
-  let mccProfilePreloadQueue = Promise.resolve();
-  const mccProfilePreloadInflight = new Set();
   let mccOverviewState = { items: [], loaded: false, loading: false };
-  const MCC_PROFILE_TABS_KEY = 'mcc:profileTabs:v1';
-  const MCC_PROFILE_CACHE_KEY = 'mcc:profileCache:v1';
+  let mccTabsStorageKey = '';
   const MCC_PROFILE_CACHE_LIMIT = 30;
   const PASS_LAYOUT = 'geo-e-value-f';
   const passState = {
@@ -1526,7 +1520,7 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
   let mccAccountResizeHandler = null;
   let mccAccountVisible = new Map();
   let mccSectionScrollSeq = 0;
-  let mccSectionScrollTimers = [];
+  let mccSectionScrollTimer = null;
   let mccApellIndexCache = null;
   let mccPassLookupState = { inFlight: false, byFio: {}, duplicateFios: new Set(), fioCol: '', addrCol: '' };
   let companyFormMeta = null;
@@ -1618,7 +1612,7 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
     input.dispatchEvent(new Event('input', { bubbles:true }));
   });
 
-  window.addEventListener('load', ()=>{
+  window.addEventListener('load', async ()=>{
     console.info(`[SproutG] v${APP_VERSION} loaded`);
     setupHeaderResizeObserver();
     requestAnimationFrame(adjustMainTop);
@@ -1630,8 +1624,8 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
     setupElasticScrollers();
     setupPointsHud();
     setupExtraWork();
-    loadMccProfileTabsFromStorage();
-    loadMccProfileCacheFromStorage();
+    const settings = await initialDesktopSettings;
+    loadMccProfileTabsFromStorage(settings?.tabScope);
     renderMccProfileTabsSelect();
     startPassCatalogSync();
     initTheme();
@@ -1757,8 +1751,7 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
       if(!scroller) return;
       const maxTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
       const top = Math.max(0, Math.min(Number(snap.scrollTop || 0), maxTop));
-      scroller.scrollTop = top;
-      scroller.scrollLeft = Number(snap.scrollLeft || 0);
+      scroller.scrollTo({ top, left:Number(snap.scrollLeft || 0), behavior:'instant' });
       if(window.SPROUTG_DEBUG){
         console.debug('[SproutG scroll restore]', snap.reason, { pass, top, maxTop, snap });
       }
@@ -1784,7 +1777,6 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
     clearTimeout(filtersRefreshTimer);
     filtersRefreshTimer = setTimeout(()=>{
       refreshO1Filters();
-      refreshMccFilters();
     }, 900);
   }
 
@@ -1824,11 +1816,6 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
     const activeO1Row = current?.row ? String(current.row) : '';
     document.querySelectorAll('#fltList .listItem[data-row], #workList .listItem[data-row]').forEach((el)=>{
       el.classList.toggle('active', !!activeO1Row && el.dataset.row === activeO1Row);
-    });
-
-    const activeMccRow = mccProfile?.profileRow ? String(mccProfile.profileRow) : '';
-    document.querySelectorAll('#mccStageFilterList .listItem[data-row], #mccWorkFilterList .listItem[data-row]').forEach((el)=>{
-      el.classList.toggle('active', !!activeMccRow && el.dataset.row === activeMccRow);
     });
   }
 
@@ -1924,10 +1911,10 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
         // Prevent a slow startup response from opening over a user's new choice.
         nextReqToken('mcc');
       }
+      ++sproutgScrollRestoreSeq;
       if(Date.now() < workSessionRestoreUntil){
         workSessionRestoreUntil = 0;
         workSessionRestoringSnapshot = null;
-        ++sproutgScrollRestoreSeq;
       }
     };
     for(const type of ['pointerdown', 'keydown', 'wheel']) document.addEventListener(type, cancelRestore, { capture:true, passive:true });
@@ -2030,7 +2017,7 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
     requestAnimationFrame(updateMccTopButton);
     requestAnimationFrame(updateMccProfileTabsVisibility);
     requestAnimationFrame(updateSideSyncButtons);
-    if(next === 'MCC') requestAnimationFrame(()=>{ loadMccOverview({ silent:true }); preloadMccApellIndex(); });
+    if(next === 'MCC') requestAnimationFrame(()=>loadMccOverview({ silent:true }));
     if(next === 'COMPANY') requestAnimationFrame(()=>updateCompanyMeta());
     requestAnimationFrame(()=>persistWorkSession_(opts.persist === true));
   }
@@ -2082,6 +2069,7 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
     const header = panel.querySelector('[data-panel-header]');
     if(header) header.setAttribute('aria-expanded', String(!next));
     try{ localStorage.setItem(key, next ? '1' : '0'); }catch(e){}
+    if(panel.id === 'mccOverviewPanel' && !next) loadMccOverview({ silent:true });
     requestAnimationFrame(updateAppHeaderHeight);
   }
 
@@ -2135,7 +2123,7 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
       const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX;
       if(!delta) return;
       event.preventDefault();
-      el.scrollBy({ left: delta, behavior:'smooth' });
+      el.scrollBy({ left: delta, behavior:scrollBehavior_() });
     }, { passive:false });
   }
 
@@ -2144,7 +2132,7 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
     bindHorizontalWheel(document.getElementById('mccAccountTabs'));
   }
 
-  function setupElasticScroller(container, target){
+  function setupElasticScroller(container, target, maxOffset = 76){
     if(!container || container.dataset.elasticBound === '1') return;
     container.dataset.elasticBound = '1';
     const moving = target || container.firstElementChild || container;
@@ -2152,7 +2140,7 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
     let renderedOffset = 0;
     let settleTimer = null;
     let raf = null;
-    const maxOffset = 76;
+    let resetTimer = null;
     const renderElastic = ()=>{
       raf = null;
       renderedOffset += (targetOffset - renderedOffset) * 0.38;
@@ -2175,10 +2163,11 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
         }
         moving.style.transition = 'transform .46s cubic-bezier(.18,.9,.22,1.18)';
         moving.style.transform = 'translateY(0)';
-        setTimeout(()=>{ moving.style.transition = ''; }, 480);
+        resetTimer = setTimeout(()=>{ moving.style.transition = ''; moving.style.transform = ''; }, 480);
       }, 28);
     };
     container.addEventListener('wheel', (event)=>{
+      if(event.defaultPrevented || !event.deltaY || event.ctrlKey || reducedMotion_() || document.documentElement.dataset.graphics === 'lite') return;
       const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight);
       const atTop = container.scrollTop <= 0;
       const atBottom = container.scrollTop >= maxScroll - 1;
@@ -2187,6 +2176,7 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
       const shouldElastic = maxScroll <= 0 || (up && atTop) || (down && atBottom);
       if(!shouldElastic) return;
       event.preventDefault();
+      clearTimeout(resetTimer);
       const resistance = 1 - Math.min(0.72, Math.abs(targetOffset) / (maxOffset * 1.25));
       targetOffset += -event.deltaY * 0.18 * resistance;
       targetOffset = Math.max(-maxOffset, Math.min(maxOffset, targetOffset));
@@ -2202,10 +2192,18 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
     setupElasticScroller(document.getElementById('mainScrollExtra'), document.querySelector('#mainScrollExtra .wrap'));
   }
 
-  function runProfileReveal(shell){
-    if(!shell) return;
-    shell.classList.add('profileReveal');
-    setTimeout(()=>shell.classList.remove('profileReveal'), 2100);
+  function reducedMotion_(){
+    return !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  }
+
+  function scrollBehavior_(){
+    return reducedMotion_() ? 'instant' : 'smooth';
+  }
+
+  function runProfileReveal(shell, opts){
+    if(!shell || opts.preserveScrollSnapshot || workSessionPending || reducedMotion_()) return;
+    // Keep the entire form usable immediately. A background refresh must not replay the entrance.
+    shell.animate?.([{ opacity:0.72 }, { opacity:1 }], { duration:180, easing:'ease-out' });
   }
 
   function localDateKey(ts = Date.now()){
@@ -2370,7 +2368,7 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
 
   function scrollTabs(dir){
     const el=document.getElementById('tabsBar');
-    el.scrollBy({ left: 320 * (dir>0?1:-1), behavior:'smooth' });
+    el.scrollBy({ left: 320 * (dir>0?1:-1), behavior:scrollBehavior_() });
   }
 
   function toast(msg){
@@ -3278,6 +3276,7 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
   }
 
   function clearFilter(){
+    nextReqToken('filter');
     document.getElementById('fltDate').value='';
     document.getElementById('fltText').value='';
     cachedList=[];
@@ -3696,7 +3695,7 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
       updateMccActionButtons();
     }
 
-    if(!skipFilters){
+    if(!skipFilters && opts.source === 'o1'){
       scheduleFiltersRefresh('refreshColors');
     }
     updateO1TabsColors();
@@ -4913,7 +4912,7 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
 
     const shell=document.createElement('div');
     shell.id='profileShell';
-    shell.className='profileShell sgFadeIn' + (res.isBanned ? ' profileBanned' : '');
+    shell.className='profileShell' + (res.isBanned ? ' profileBanned' : '');
     out.appendChild(shell);
 
     const proxyUser = getValue(res,'Прокси','J');
@@ -4925,7 +4924,7 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
     for(let gi = 0; gi < res.groups.length; gi++){
       const g = res.groups[gi];
       const card=document.createElement('div');
-      card.className='card sgFadeIn';
+      card.className='card';
       card.dataset.group=g.name;
       card.dataset.section = g.name;
       card.id = `o1-section-${gi}`;
@@ -5418,7 +5417,7 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
               saveOptions: { tabKey: getTabKey(res.row), profileName: res.profileName || '' },
               onSaved: (_r, applied)=>{
                 toast('Сохранено');
-                if(isProxyMain) updateProxyFieldsFromServer('O1', res.row, nextValue);
+                if(isProxyMain) updateProxyFieldsFromServer('O1', res, nextValue);
                 const finalValue = String(applied ?? nextValue).trim();
                 if(isEmptyInlineText && finalValue && inp.isConnected && !editMode && inp.value.trim() === finalValue){
                   rerenderCurrentO1Soft(res.row, `inline-${col}-locked`);
@@ -5520,7 +5519,7 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
     updateActiveListMarkers();
     applyPassGeoBadges();
     bindRenderedO1EditDrafts_(res);
-    runProfileReveal(shell);
+    runProfileReveal(shell, opts);
     if(opts.preserveScrollSnapshot) restoreSproutScroll_(opts.preserveScrollSnapshot);
     resumeWorkSessionAfterRender_();
   }
@@ -5657,7 +5656,8 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
       renderPassModal();
     });
     setupPassModalDrag(modal.querySelector('#passPanel'));
-    setupPassModalElastic(modal.querySelector('#passList'));
+    const passList = modal.querySelector('#passList');
+    setupElasticScroller(passList, passList, 54);
     return modal;
   }
 
@@ -5683,39 +5683,6 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
     });
     panel.addEventListener('pointerup', ()=>{ start = null; });
     panel.addEventListener('pointercancel', ()=>{ start = null; });
-  }
-
-  function setupPassModalElastic(list){
-    if(!list || list.dataset.elasticBound === '1') return;
-    list.dataset.elasticBound = '1';
-    let targetOffset = 0;
-    let renderedOffset = 0;
-    let raf = null;
-    let timer = null;
-    const render = ()=>{
-      raf = null;
-      renderedOffset += (targetOffset - renderedOffset) * .36;
-      if(Math.abs(targetOffset - renderedOffset) < .35) renderedOffset = targetOffset;
-      list.style.transform = `translateY(${renderedOffset}px)`;
-      if(Math.abs(targetOffset - renderedOffset) >= .35) raf = requestAnimationFrame(render);
-    };
-    list.addEventListener('wheel', (event)=>{
-      const maxScroll = Math.max(0, list.scrollHeight - list.clientHeight);
-      const atTop = list.scrollTop <= 0;
-      const atBottom = list.scrollTop >= maxScroll - 1;
-      if(!(maxScroll <= 0 || (event.deltaY < 0 && atTop) || (event.deltaY > 0 && atBottom))) return;
-      event.preventDefault();
-      targetOffset += -event.deltaY * .16;
-      targetOffset = Math.max(-54, Math.min(54, targetOffset));
-      if(!raf) raf = requestAnimationFrame(render);
-      clearTimeout(timer);
-      timer = setTimeout(()=>{
-        targetOffset = 0;
-        list.style.transition = 'transform .42s cubic-bezier(.18,.9,.22,1.12)';
-        list.style.transform = 'translateY(0)';
-        setTimeout(()=>{ list.style.transition = ''; renderedOffset = 0; }, 430);
-      }, 70);
-    }, { passive:false });
   }
 
   let passSelectionSession = null;
@@ -5926,367 +5893,23 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
     document.getElementById('mccErr').textContent = msg || '';
   }
 
-  function setMccFilterError(msg){
-    const el = document.getElementById('mccFilterErr');
-    if(el) el.textContent = msg || '';
-  }
-
-  function mccApplyStageFilter(opts = {}){
-    if(!opts.silent) setMccFilterError('');
-    const stage = document.getElementById('mccStageFilter').value;
-    const from = document.getElementById('mccStageFrom').value || '';
-    const to = document.getElementById('mccStageTo').value || '';
-    if(!from && !to){
-      if(!opts.silent) setMccFilterError('Выбери дату от или до');
-      return;
-    }
-    mccStageFilterState = { stage, from, to, items: [], active: true };
-    if(!opts.silent) toast('Фильтр…');
-    google.script.run.withSuccessHandler(res=>{
-      const payload = apiPayload(res);
-      if(!payload || payload.ok === false){
-        if(!opts.silent) setMccFilterError(apiErrorText(payload, 'Ошибка фильтра'));
-        return;
-      }
-      mccStageFilterState.items = payload.items || [];
-      renderMccStageFilterList();
-      if(!opts.silent) toast(`Найдено: ${mccStageFilterState.items.length}`);
-    }).withFailureHandler(err=>{
-      if(!opts.silent) setMccFilterError(String(err));
-    }).listMccProfilesByStageDate(stage, from, to, 20000);
-  }
-
-  function mccClearStageFilter(){
-    document.getElementById('mccStageFrom').value = '';
-    document.getElementById('mccStageTo').value = '';
-    mccStageFilterState = { stage: document.getElementById('mccStageFilter').value, from:'', to:'', items: [], active: false };
-    renderMccStageFilterList();
-    setMccFilterError('');
-  }
-
-  function renderMccStageFilterList(){
-    const box = document.getElementById('mccStageFilterList');
-    box.innerHTML = '';
-    const items = (mccStageFilterState.items || []).slice().sort((a,b)=>Number(a.row)-Number(b.row));
-    if(!items.length){
-      box.innerHTML = '<div style="color:rgba(255,255,255,.65);font-size:13px;">Нет результатов</div>';
-      return;
-    }
-    const stageLabel = { D:'MCC', T:'Верификация', W:'Речек' }[mccStageFilterState.stage] || 'MCC';
-    const labelDate = (mccStageFilterState.from === mccStageFilterState.to)
-      ? toRuDate(mccStageFilterState.from)
-      : `${mccStageFilterState.from ? toRuDate(mccStageFilterState.from) : '…'}–${mccStageFilterState.to ? toRuDate(mccStageFilterState.to) : '…'}`;
-    const title = `Фильтр этапов → ${stageLabel} (${labelDate})`;
-
-    const frag = document.createDocumentFragment();
-    const header = document.createElement('div');
-    header.className = 'workGroupHeader';
-    const headerTitle = document.createElement('div');
-    headerTitle.className = 'workGroupTitle';
-    headerTitle.textContent = `${title} • ${items.length}`;
-    const headerActions = document.createElement('div');
-    headerActions.className = 'workGroupActions';
-    const btnTabs = document.createElement('button');
-    btnTabs.type = 'button';
-    btnTabs.className = 'btn';
-    btnTabs.textContent = 'Во вкладки';
-    btnTabs.addEventListener('click', (e)=>{
-      e.stopPropagation();
-      openMccProfilesInTabs(items, { title });
-    });
-    headerActions.appendChild(btnTabs);
-    header.appendChild(headerTitle);
-    header.appendChild(headerActions);
-    frag.appendChild(header);
-    const targetSectionId = mccStageFilterState.stage === 'T'
-      ? 'mccVerificationSection'
-      : (mccStageFilterState.stage === 'W' ? 'mccRechekSection' : '');
-    for(const it of items){
-      const div = document.createElement('div');
-      div.className = 'listItem';
-      div.dataset.row = String(it.row || '');
-      div.classList.toggle('active', String(mccProfile?.profileRow || '') === String(it.row || ''));
-      const pill = document.createElement('span');
-      pill.className = 'namePill';
-      if(it.pill === 'green') pill.classList.add('greenLight');
-      else if(it.pill === 'yellow') pill.classList.add('yellowLight');
-      else if(it.pill === 'red') pill.classList.add('redLight');
-      const dot = document.createElement('span');
-      dot.className = 'dot';
-      pill.appendChild(dot);
-      const name = document.createElement('span');
-      name.textContent = it.profileName;
-      pill.appendChild(name);
-      const dateSpan = document.createElement('span');
-      dateSpan.style.color = 'rgba(255,255,255,.62)';
-      dateSpan.style.fontSize = '12px';
-      dateSpan.textContent = it.date ? toRuDate(it.date) : '';
-      div.appendChild(pill);
-      div.appendChild(dateSpan);
-      div.title = title;
-      div.addEventListener('click', ()=>{
-        openMccProfileByName(it.profileName, { targetSectionId });
-      });
-      frag.appendChild(div);
-    }
-    box.appendChild(frag);
-  }
-
-  function mccLoadWorkFilter(mode, opts = {}){
-    if(mode === 'clear'){
-      mccWorkFilterState = { mode: null, items: [], collapsed: {}, active: false };
-      renderMccWorkFilterList();
-      if(!opts.silent) setMccFilterError('');
-      return;
-    }
-    if(!opts.silent) setMccFilterError('');
-    mccWorkFilterState = { mode, items: [], collapsed: mccWorkFilterState.collapsed || {}, active: true };
-    if(!opts.silent) toast('Фильтр…');
-    google.script.run.withSuccessHandler(res=>{
-      const payload = apiPayload(res);
-      if(!payload || payload.ok === false){
-        if(!opts.silent) setMccFilterError(apiErrorText(payload, 'Ошибка фильтра'));
-        return;
-      }
-      mccWorkFilterState.mode = payload.mode || mode;
-      mccWorkFilterState.items = payload.items || [];
-      mccWorkFilterState.active = true;
-      renderMccWorkFilterList();
-      if(!opts.silent) toast(`Найдено: ${mccWorkFilterState.items.length}`);
-    }).withFailureHandler(err=>{
-      if(!opts.silent) setMccFilterError(String(err));
-    }).getMccWorkFilter(mode, 20000);
-  }
-
-  function renderMccWorkFilterList(){
-    const box = document.getElementById('mccWorkFilterList');
-    box.innerHTML = '';
-    const items = mccWorkFilterState.items || [];
-    const mode = String(mccWorkFilterState.mode || '').trim();
-    if(!items.length){
-      box.innerHTML = '<div style="color:rgba(255,255,255,.65);font-size:13px;">Нет данных</div>';
-      return;
-    }
-    const frag = document.createDocumentFragment();
-    const allHeader = document.createElement('div');
-    allHeader.className = 'workGroupHeader';
-    const allTitle = document.createElement('div');
-    allTitle.className = 'workGroupTitle';
-    allTitle.textContent = `MCC фильтр • ${items.length}`;
-    const allActions = document.createElement('div');
-    allActions.className = 'workGroupActions';
-    const allTabsBtn = document.createElement('button');
-    allTabsBtn.type = 'button';
-    allTabsBtn.className = 'btn';
-    allTabsBtn.textContent = 'Во вкладки';
-    allTabsBtn.addEventListener('click', (e)=>{
-      e.stopPropagation();
-      openMccProfilesInTabs(items, { title:'MCC фильтр' });
-    });
-    allActions.appendChild(allTabsBtn);
-    allHeader.appendChild(allTitle);
-    allHeader.appendChild(allActions);
-    frag.appendChild(allHeader);
-    for(const profile of items){
-      const header = document.createElement('div');
-      header.className = 'workGroupHeader';
-      header.dataset.row = String(profile.row || '');
-      const left = document.createElement('div');
-      left.className = 'workGroupTitle';
-      const key = profile.profileName || String(profile.row || '');
-      const collapsed = !!mccWorkFilterState.collapsed[key];
-      const caret = document.createElement('button');
-      caret.type = 'button';
-      caret.className = 'caret';
-      caret.textContent = collapsed ? '＋' : '－';
-      caret.addEventListener('click', (e)=>{
-        e.stopPropagation();
-        mccWorkFilterState.collapsed[key] = !mccWorkFilterState.collapsed[key];
-        renderMccWorkFilterList();
-      });
-      const title = document.createElement('span');
-      const profileLabel = profile.profileName || `Профиль ${profile.row || ''}`.trim();
-      const rawAccounts = profile.accounts || [];
-      const filteredAccounts = mode === 'inwork'
-        ? rawAccounts.filter(acc => !String(acc?.statusU || '').trim())
-        : rawAccounts;
-      title.textContent = `${profileLabel} • ${filteredAccounts.length}`;
-      left.appendChild(caret);
-      left.appendChild(title);
-      const actions = document.createElement('div');
-      actions.className = 'workGroupActions';
-      const btnTabs = document.createElement('button');
-      btnTabs.type = 'button';
-      btnTabs.className = 'btn';
-      btnTabs.textContent = 'Во вкладки';
-      btnTabs.addEventListener('click', (e)=>{
-        e.stopPropagation();
-        openMccProfilesInTabs([profile], { title: profileLabel });
-      });
-      header.appendChild(left);
-      header.appendChild(actions);
-      actions.appendChild(btnTabs);
-      header.addEventListener('click', ()=>{
-        const targetAccount = filteredAccounts[0]?.accountName || rawAccounts[0]?.accountName || '';
-        openMccProfileByName(profile.profileName, { targetAccountName: targetAccount });
-      });
-      frag.appendChild(header);
-
-      const accountsWrap = document.createElement('div');
-      accountsWrap.className = 'mccFilterAccounts';
-      accountsWrap.style.display = collapsed ? 'none' : '';
-      const accounts = filteredAccounts;
-      if(!accounts.length){
-        const empty = document.createElement('div');
-        empty.style.color = 'rgba(255,255,255,.55)';
-        empty.style.fontSize = '12px';
-        empty.textContent = 'Нет аккаунтов';
-        accountsWrap.appendChild(empty);
-      } else {
-        for(const acc of accounts){
-          const accRow = document.createElement('div');
-          accRow.className = 'mccFilterAccount';
-          const name = document.createElement('span');
-          name.className = 'mccFilterAccountName';
-          name.textContent = acc.accountName || `Аккаунт ${acc.row}`;
-          accRow.appendChild(name);
-
-          if(mode === 'inwork'){
-            const note = document.createElement('span');
-            note.className = 'mccFilterAccountMeta';
-            note.textContent = 'Статус: —';
-            accRow.appendChild(note);
-          } else if(mode === 'review'){
-            const note = document.createElement('span');
-            note.className = 'mccFilterAccountBadge mccFilterAccountNoteBlue';
-            note.textContent = 'На рассмотрении';
-            accRow.appendChild(note);
-          } else if(mode === 'nospend'){
-            const expense = String(acc.expense || '').trim();
-            if(expense){
-              const note = document.createElement('span');
-              note.className = 'mccFilterAccountBadge redLight';
-              note.textContent = expense;
-              accRow.appendChild(note);
-            }
-          }
-          accRow.addEventListener('click', ()=>{
-            openMccProfileByName(profile.profileName, { targetAccountName: acc.accountName || '' });
-          });
-          accountsWrap.appendChild(accRow);
-        }
-      }
-      frag.appendChild(accountsWrap);
-    }
-    box.appendChild(frag);
-  }
-
-  function refreshMccFilters(){
-    if(mccStageFilterState?.active){
-      mccApplyStageFilter({ silent:true });
-    } else {
-      renderMccStageFilterList();
-    }
-
-    if(mccWorkFilterState?.active){
-      mccLoadWorkFilter(mccWorkFilterState.mode, { silent:true });
-    } else {
-      renderMccWorkFilterList();
-    }
-  }
-
   function getMccProfileKey(name){
     const profileName = String(name || '').trim();
     return profileName ? identityTupleKey_('mcc-profile', [profileName]) : '';
   }
 
-  function openMccProfilesInTabs(items = [], opts = {}){
-    const seen = new Set();
-    const profiles = [];
-    let totalProfiles = 0;
-    for(const raw of Array.isArray(items) ? items : []){
-      const profileName = String(raw?.profileName || raw?.name || '').trim();
-      if(!profileName) continue;
-      const key = getMccProfileKey(profileName);
-      if(!key || seen.has(key)) continue;
-      seen.add(key);
-      totalProfiles += 1;
-      if(profiles.length >= MCC_BULK_TAB_WINDOW_LIMIT) continue;
-      profiles.push({
-        key,
-        profileName,
-        profileRow: raw?.profileRow || raw?.row || null,
-        lastAccount: String(raw?.accounts?.[0]?.accountName || raw?.accountName || ''),
-        lastUsed: Date.now()
-      });
-    }
-    if(!profiles.length) return;
-    for(const profile of profiles){
-      let entry = mccProfileTabMap.get(profile.key);
-      if(!entry){
-        entry = profile;
-        mccProfileTabs.push(entry);
-        mccProfileTabMap.set(profile.key, entry);
-      } else {
-        entry.profileRow = entry.profileRow || profile.profileRow;
-        entry.lastAccount = profile.lastAccount || entry.lastAccount || '';
-        entry.lastUsed = Date.now();
-      }
-    }
-    pruneMccProfileTabs();
-    persistMccProfileTabs();
-    renderMccProfileTabsSelect();
-    toast(totalProfiles > profiles.length
-      ? `Во вкладках: ${profiles.length} из ${totalProfiles}`
-      : `Во вкладках: ${profiles.length}`);
-    const first = profiles[0];
-    openMccProfileByName(first.profileName, { targetAccountName:first.lastAccount || '' });
-    profiles.slice(1).forEach(queueMccProfilePreload);
-  }
-
-  function queueMccProfilePreload(entry){
-    const name = String(entry?.profileName || '').trim();
-    const key = getMccProfileKey(name);
-    if(!key || !name || getCachedMccProfile(key) || mccProfilePreloadInflight.has(key)) return;
-    mccProfilePreloadInflight.add(key);
-    const requestWriteRevision = _mccWriteRevision;
-    const job = ()=>new Promise((resolve)=>{
-      google.script.run.withSuccessHandler(res=>{
-        try{
-          const payload = apiPayload(res);
-          if(
-            payload
-            && payload.ok !== false
-            && requestWriteRevision === _mccWriteRevision
-            && !mccReadBlockedByRename_(name)
-            && String(payload.profileName || '').trim() === name
-          ){
-            mergeMccLocalValues_(payload);
-            cacheMccProfile(payload);
-            const tab = mccProfileTabMap.get(key);
-            if(tab){
-              tab.profileRow = tab.profileRow || payload.profileRow?.row || payload.profileRow || null;
-              tab.lastAccount = tab.lastAccount || payload.rows?.[0]?.accountName || '';
-              persistMccProfileTabs();
-              renderMccProfileTabsSelect();
-            }
-          }
-        }catch(e){}
-        finally{
-          mccProfilePreloadInflight.delete(key);
-          resolve();
-        }
-      }).withFailureHandler(()=>{
-        mccProfilePreloadInflight.delete(key);
-        resolve();
-      }).getMccProfile(name);
-    });
-    mccProfilePreloadQueue = mccProfilePreloadQueue.then(job, job);
-  }
-
-  function loadMccProfileTabsFromStorage(){
+  function loadMccProfileTabsFromStorage(scope){
+    if(!scope) return;
+    mccTabsStorageKey = 'mcc:profileTabs:v3:' + scope;
     try{
-      const raw = localStorage.getItem(MCC_PROFILE_TABS_KEY);
+      let raw = localStorage.getItem(mccTabsStorageKey);
+      // Adopt old navigation once, for the current deployment only. Never
+      // restore the unscoped v2 cache containing full rows and credentials.
+      if(!raw && !localStorage.getItem('mcc:profileTabs:imported')){
+        raw = localStorage.getItem('mcc:profileTabs:v1');
+        if(raw) localStorage.setItem(mccTabsStorageKey,raw);
+        localStorage.setItem('mcc:profileTabs:imported',scope);
+      }
       if(!raw) return;
       const items = JSON.parse(raw);
       if(!Array.isArray(items)) return;
@@ -6308,22 +5931,6 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
         mccProfileTabMap.set(key, entry);
       }
       pruneMccProfileTabs();
-    }catch(e){}
-  }
-
-  function loadMccProfileCacheFromStorage(){
-    try{
-      const raw = localStorage.getItem(MCC_PROFILE_CACHE_KEY);
-      if(!raw) return;
-      const data = JSON.parse(raw);
-      const items = Array.isArray(data?.items) ? data.items : [];
-      for(const item of items){
-        if(!item?.profile) continue;
-        const key = getMccProfileKey(item.profile.profileName);
-        if(!key) continue;
-        mccProfileCache.set(key, { profile:item.profile, lastUsed:Number(item.lastUsed || 0) });
-      }
-      pruneMccProfileCache();
     }catch(e){}
   }
 
@@ -6350,20 +5957,9 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
     }
   }
 
-  function persistMccProfileCache(){
-    pruneMccProfileCache();
-    const items = Array.from(mccProfileCache.entries()).map(([key, val])=>({
-      key,
-      profile: val.profile,
-      lastUsed: Number(val.lastUsed || 0)
-    }));
-    items.sort((a,b)=>(b.lastUsed||0)-(a.lastUsed||0));
-    const trimmed = items.slice(0, MCC_PROFILE_CACHE_LIMIT);
-    try{ localStorage.setItem(MCC_PROFILE_CACHE_KEY, JSON.stringify({ items: trimmed })); }catch(e){}
-  }
-
   function persistMccProfileTabs(){
-    const pruned = pruneMccProfileTabs();
+    pruneMccProfileTabs();
+    if(!mccTabsStorageKey) return;
     try{
       const data = mccProfileTabs.map(entry=>({
         key: entry.key,
@@ -6372,9 +5968,8 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
         lastAccount: entry.lastAccount || '',
         lastUsed: entry.lastUsed || 0
       }));
-      localStorage.setItem(MCC_PROFILE_TABS_KEY, JSON.stringify(data));
+      localStorage.setItem(mccTabsStorageKey, JSON.stringify(data));
     }catch(e){}
-    if(pruned) persistMccProfileCache();
   }
 
   function touchMccProfileTab(key){
@@ -6389,7 +5984,7 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
     if(!name) return;
     const key = getMccProfileKey(name);
     mccProfileCache.set(key, { profile, lastUsed: Date.now() });
-    persistMccProfileCache();
+    pruneMccProfileCache();
   }
 
   function getCachedMccProfile(key){
@@ -6407,27 +6002,22 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
     renderMccProfileTabsSelect();
 
     const targetAccountName = String(opts.targetAccountName || '').trim();
-    const targetSectionId = String(opts.targetSectionId || '').trim();
     const cached = getCachedMccProfile(entry.key);
     if(cached){
+      const token = nextReqToken('mcc');
       mccProfile = cached;
       mccEditMode = false;
       mccActiveAccount = targetAccountName || entry.lastAccount || cached.rows?.[0]?.accountName || '';
       renderMccProfile();
       rememberMccActiveAccount();
-      requestAnimationFrame(()=>requestAnimationFrame(()=>{
-        if(targetAccountName){
-          const idx = mccProfile?.rows?.findIndex(r=>String(r.accountName || '').trim() === targetAccountName) ?? -1;
-          if(idx >= 0) return mccScrollToAccountSection(idx);
-        }
-        if(targetSectionId) mccScrollToSection(targetSectionId);
-      }));
+      if(targetAccountName) mccScrollToAccountByName(targetAccountName);
 
       const requestWriteRevision = _mccWriteRevision;
       const requestProfileName = String(entry.profileName || '').trim();
       const requestProfileKey = getMccProfileKey(requestProfileName);
       google.script.run.withSuccessHandler(res=>{
-        if(opts.shouldApply && !opts.shouldApply()) return;
+        if(!isLatestReq('mcc', token) || (opts.shouldApply && !opts.shouldApply())) return;
+        if(mccProfile !== cached || mccEditMode) return;
         const payload = apiPayload(res);
         if(!payload || payload.ok === false) return;
         if(
@@ -6451,7 +6041,7 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
       return;
     }
 
-    openMccProfileByName(entry.profileName, opts);
+    openMccProfileByName(entry.profileName, {...opts,targetAccountName:targetAccountName || entry.lastAccount});
   }
 
   function renderMccProfileTabsSelect(){
@@ -6548,7 +6138,7 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
     mccProfileCache.set(newKey, { profile, lastUsed:Date.now() });
     if(mccActiveProfileKey === oldKey) mccActiveProfileKey = newKey;
     persistMccProfileTabs();
-    persistMccProfileCache();
+    pruneMccProfileCache();
     renderMccProfileTabsSelect();
     return true;
   }
@@ -6564,24 +6154,30 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
 
   function loadMccOverview(opts = {}){
     if(mccOverviewState.loading) return;
-    if(opts.silent && mccOverviewState.loaded){
-      renderMccOverviewList();
-      return;
-    }
+    if(opts.silent && (activePage !== 'MCC' || mccOverviewState.loaded ||
+      document.getElementById('mccOverviewPanel')?.classList.contains('panelCollapsed'))) return;
     mccOverviewState.loading = true;
+    const summary = document.getElementById('mccOverviewSummary');
+    if(summary) summary.textContent = 'Загрузка…';
     if(!opts.silent) toast('Загрузка списка MCC…');
     google.script.run.withSuccessHandler(res=>{
       mccOverviewState.loading = false;
       if(!res || res.ok===false){
+        if(summary) summary.textContent = 'Не удалось обновить список';
         if(!opts.silent) toast(res?.error || 'Ошибка списка MCC');
         return;
       }
       mccOverviewState.items = res.items || [];
       mccOverviewState.loaded = true;
+      if(summary){
+        const time = new Date().toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'});
+        summary.textContent = 'Профилей ' + mccOverviewState.items.length + ' · Последние 5 000 строк · ' + time;
+      }
       renderMccOverviewList();
       if(!opts.silent) toast('Готово');
     }).withFailureHandler(err=>{
       mccOverviewState.loading = false;
+      if(summary) summary.textContent = 'Не удалось обновить список';
       if(!opts.silent) toast(String(err));
     }).getMccProfilesOverview(20000);
   }
@@ -6589,12 +6185,51 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
   function renderMccOverviewList(){
     const box = document.getElementById('mccOverviewList');
     if(!box) return;
+    mccOverviewState.observer?.disconnect();
+    mccOverviewState.observer = null;
     box.innerHTML = '';
+    box.scrollTop = 0;
     const items = mccOverviewState.items || [];
     if(!items.length){
-      box.innerHTML = '<div style="color:rgba(255,255,255,.65);font-size:13px;">Нет данных</div>';
+      box.textContent = 'Нет данных';
       return;
     }
+    // Keep an entire profile together. Loading more only consumes the local
+    // response and never starts another Sheets request.
+    let offset = 0;
+    const more = document.createElement('button');
+    more.type = 'button';
+    more.className = 'overviewMore';
+    box.append(more);
+    function appendPage(){
+      if(!box.contains(more) || mccOverviewState.items !== items) return;
+      let end = offset;
+      let count = 0;
+      while(end < items.length && end-offset < 32 && count < 320){
+        count += items[end++].accounts?.length || 0;
+      }
+      box.insertBefore(mccOverviewRows(items.slice(offset,end)),more);
+      offset = end;
+      if(end === items.length){
+        mccOverviewState.observer?.disconnect();
+        mccOverviewState.observer = null;
+        more.remove();
+      } else {
+        more.textContent = 'Показать ещё · ' + end + ' из ' + items.length;
+      }
+    }
+    more.addEventListener('click',appendPage);
+    appendPage();
+    if(offset < items.length && typeof IntersectionObserver === 'function'){
+      const observer = new IntersectionObserver(entries=>{
+        if(entries.some(entry=>entry.isIntersecting)) appendPage();
+      },{root:box,rootMargin:'240px 0px'});
+      mccOverviewState.observer = observer;
+      observer.observe(more);
+    }
+  }
+
+  function mccOverviewRows(items){
     const frag = document.createDocumentFragment();
     for(const profile of items){
       const row = document.createElement('div');
@@ -6603,7 +6238,8 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
       const info = document.createElement('div');
       info.className = 'mccOverviewInfo';
       const label = profile.profileName || `Профиль ${profile.profileRow || ''}`.trim();
-      info.textContent = profile.profileRow ? `${label} • Row ${profile.profileRow}` : label;
+      info.textContent = label;
+      info.title = profile.profileRow ? `${label} · Строка ${profile.profileRow}` : label;
       row.appendChild(info);
 
       const dots = document.createElement('div');
@@ -6631,7 +6267,7 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
       row.appendChild(btn);
       frag.appendChild(row);
     }
-    box.appendChild(frag);
+    return frag;
   }
 
   function openMccProfileByName(name, opts = {}){
@@ -6685,16 +6321,7 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
       addMccProfileTab(payload);
       rememberMccActiveAccount();
       const targetAccountName = String(opts.targetAccountName || '').trim();
-      const targetSectionId = String(opts.targetSectionId || '').trim();
-      if(targetAccountName || targetSectionId){
-        requestAnimationFrame(()=>requestAnimationFrame(()=>{
-          if(targetAccountName){
-            const idx = mccProfile?.rows?.findIndex(r=>String(r.accountName || '').trim() === targetAccountName) ?? -1;
-            if(idx >= 0) return mccScrollToAccountSection(idx);
-          }
-          if(targetSectionId) mccScrollToSection(targetSectionId);
-        }));
-      }
+      if(targetAccountName) mccScrollToAccountByName(targetAccountName);
       toast('Готово');
     }).withFailureHandler(err=>{
       if(!isLatestReq('mcc', token)) return;
@@ -6856,7 +6483,7 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
 
   function scrollMccTabs(dir){
     const el=document.getElementById('mccAccountTabs');
-    el.scrollBy({ left: 320 * (dir>0?1:-1), behavior:'smooth' });
+    el.scrollBy({ left: 320 * (dir>0?1:-1), behavior:scrollBehavior_() });
   }
 
   function renderMccTabs(){
@@ -6905,7 +6532,7 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
     const barRect = bar.getBoundingClientRect();
     const pillRect = pill.getBoundingClientRect();
     if(pillRect.left < barRect.left || pillRect.right > barRect.right){
-      pill.scrollIntoView({ behavior:'smooth', inline:'nearest', block:'nearest' });
+      pill.scrollIntoView({ behavior:scrollBehavior_(), inline:'nearest', block:'nearest' });
     }
   }
 
@@ -7041,9 +6668,7 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
     if(!row) return;
     mccActiveAccount = row.accountName || '';
     updateMccNav();
-    requestAnimationFrame(()=>requestAnimationFrame(()=>{
-      mccScrollToSection(`mcc-account-${idx}`);
-    }));
+    mccScrollToSection(`mcc-account-${idx}`);
   }
 
   function mccScrollToAccount(idx){
@@ -7301,9 +6926,6 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
                 trackMccServerConvergence_(context, acceptedApplied, payload);
               } catch(error_) { console.error(error_); }
               try { onOk?.({ ...payload, applied:acceptedApplied }); } catch(error_) { console.error(error_); }
-              if(Object.keys(acceptedApplied).some((c)=>['N','O','U','V','Z','D','T','W','X'].includes(c))){
-                try { scheduleFiltersRefresh('status-change'); } catch(error_) { console.error(error_); }
-              }
               try { updateMccTabsColors(); } catch(error_) { console.error(error_); }
               try { refreshColors({ source:'mcc', skipFilters:true }); } catch(error_) { console.error(error_); }
             } else {
@@ -8394,7 +8016,7 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
         row.appendChild(label);
         if(col === 'AG'){
           row.appendChild(mccBuildInput(profileRow, col, value, false, {
-            onSave:(next)=>updateProxyFieldsFromServer('MCC', profileRow.row, next)
+            onSave:(next)=>updateProxyFieldsFromServer('MCC', profileRow, next)
           }));
         } else {
           row.appendChild(mccBuildInput(profileRow, col, value));
@@ -8869,7 +8491,7 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
     applyPassGeoBadges();
     mccSetupAccountScrollSpy();
     bindRenderedMccEditDrafts_(mccProfile);
-    runProfileReveal(shell);
+    runProfileReveal(shell, opts);
     if(opts.preserveScrollSnapshot) restoreSproutScroll_(opts.preserveScrollSnapshot);
     resumeWorkSessionAfterRender_();
   }
@@ -9054,19 +8676,25 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
     btn.classList.add('redLight');
   }
 
-  function updateProxyFieldsFromServer(mode, row, value){
-    if(!row) return;
-    const requestRow = row;
+  function updateProxyFieldsFromServer(mode, owner, value){
+    const row = owner?.row;
+    const isO1 = mode === 'O1';
+    const isActive = ()=>owner === (isO1 ? current : mccProfile?.profileRow);
+    if(!row || !isActive()) return;
+    const key = isO1 ? 'o1Proxy' : 'mccProxy';
+    const token = nextReqToken(key);
+    const stillCurrent = ()=>isActive() && isLatestReq(key, token);
     const runner = google.script.run.withSuccessHandler(r=>{
+      if(!stillCurrent()) return;
       if(!r || r.ok === false){
         toast(r?.error || 'Ошибка прокси');
         return;
       }
-      if(mode === 'O1') applyO1ProxyFields(r.values || {}, requestRow);
+      if(isO1) applyO1ProxyFields(r.values || {}, row);
       else applyMccProxyFields(r.values || {});
-      refreshColors({ source: mode === 'O1' ? 'o1' : 'mcc' });
-    }).withFailureHandler(err=>toast(String(err)));
-    if(mode === 'O1') runner.updateProxyFromValue(row, value, { profileName: current?.profileName || '' });
+      refreshColors({ source: isO1 ? 'o1' : 'mcc' });
+    }).withFailureHandler(err=>{ if(stillCurrent()) toast(String(err)); });
+    if(isO1) runner.updateProxyFromValue(row, value, { profileName:owner.profileName });
     else runner.updateMccProxyFromValue(row, value, mccWriteIdentity_(row));
   }
 
@@ -9116,13 +8744,6 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
     });
   }
 
-  function clearMccSectionScrollTimers(){
-    for(const t of mccSectionScrollTimers){
-      clearTimeout(t);
-    }
-    mccSectionScrollTimers = [];
-  }
-
   function getMccStickyOffset_(){
     const root = document.documentElement;
     const appHeaderH = parseFloat(getComputedStyle(root).getPropertyValue('--app-header-h')) || 0;
@@ -9148,12 +8769,10 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
     if(!scroller || !target) return;
 
     const seq = ++mccSectionScrollSeq;
-    clearMccSectionScrollTimers();
+    clearTimeout(mccSectionScrollTimer);
     sproutgProgrammaticScrollUntil = Date.now() + 1000;
 
-    const prefersReducedMotion = window.matchMedia &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const behavior = opts.behavior || (prefersReducedMotion ? 'auto' : 'smooth');
+    const behavior = opts.behavior || scrollBehavior_();
 
     function doMeasureAndScroll(pass, scrollBehavior){
       if(seq !== mccSectionScrollSeq) return;
@@ -9174,18 +8793,13 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
       requestAnimationFrame(()=>{
         if(seq !== mccSectionScrollSeq) return;
         doMeasureAndScroll(0, behavior);
-        const correctionDelays = [120, 280, 520];
-        for(const delay of correctionDelays){
-          const timer = setTimeout(()=>{
-            if(seq !== mccSectionScrollSeq) return;
-            if(!document.body.contains(target)) return;
-            const offset = getMccStickyOffset_();
-            if(!isMccTargetAligned_(scroller, target, offset)){
-              doMeasureAndScroll(1, 'auto');
-            }
-          }, delay);
-          mccSectionScrollTimers.push(timer);
-        }
+        // Only correct a real layout shift after smooth scrolling has settled.
+        mccSectionScrollTimer = setTimeout(()=>{
+          if(seq !== mccSectionScrollSeq || activePage !== 'MCC' || !document.body.contains(target)) return;
+          if(!isMccTargetAligned_(scroller, target, getMccStickyOffset_())){
+            doMeasureAndScroll(1, 'instant');
+          }
+        }, behavior === 'smooth' ? 600 : 80);
       });
     });
   }
@@ -9220,12 +8834,12 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
         sproutgProgrammaticScrollUntil = Date.now() + 800;
         const candidates = getO1ScrollCandidates_();
         for(const localScroller of candidates){
-          try{ localScroller.scrollTo({ top:0, behavior:'smooth' }); }
+          try{ localScroller.scrollTo({ top:0, behavior:scrollBehavior_() }); }
           catch(e){ localScroller.scrollTop = 0; }
           setTimeout(()=>{ try{ localScroller.scrollTop = 0; }catch(e){} }, 120);
           setTimeout(()=>{ try{ localScroller.scrollTop = 0; }catch(e){} }, 360);
         }
-        try{ window.scrollTo({ top:0, behavior:'smooth' }); }catch(e){}
+        try{ window.scrollTo({ top:0, behavior:scrollBehavior_() }); }catch(e){}
         updateO1TopButton();
       });
     }
@@ -9258,9 +8872,9 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
         const localScroller = getMccScroller_() || document.getElementById('mainScrollMcc');
         if(!localScroller) return;
         ++mccSectionScrollSeq;
-        clearMccSectionScrollTimers();
+        clearTimeout(mccSectionScrollTimer);
         sproutgProgrammaticScrollUntil = Date.now() + 800;
-        localScroller.scrollTo({ top:0, behavior:'smooth' });
+        localScroller.scrollTo({ top:0, behavior:scrollBehavior_() });
       });
     }
     if(btnVerification && btnVerification.dataset.boundMccScroll !== '1'){
@@ -9279,6 +8893,14 @@ window.sproutg.onApplySettings((s) => { if (s) applyDesktopSettings(s); });
     }
     if(scroller.dataset.boundMccScroll !== '1'){
       scroller.dataset.boundMccScroll = '1';
+      const cancelCorrection = ()=>{
+        ++mccSectionScrollSeq;
+        clearTimeout(mccSectionScrollTimer);
+        sproutgProgrammaticScrollUntil = 0;
+      };
+      for(const type of ['wheel','pointerdown','keydown']){
+        scroller.addEventListener(type, cancelCorrection, { capture:true, passive:true });
+      }
       scroller.addEventListener('scroll', updateMccTopButton);
     }
     updateMccTopButton();

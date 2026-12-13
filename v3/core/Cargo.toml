@@ -1,0 +1,19 @@
+[package]
+name = "sproutg-core"
+version = "3.0.0"
+edition = "2021"
+publish = false
+license = "MIT"
+
+[workspace]
+members = ["native"]
+resolver = "2"
+
+[dependencies]
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+sha2 = "0.10"
+
+[profile.release]
+strip = "symbols"
+codegen-units = 1
+opt-level = 2

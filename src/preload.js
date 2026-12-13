@@ -1,9 +1,14 @@
 const { contextBridge, ipcRenderer } = require('electron');
+let tabScope = '';
 
 contextBridge.exposeInMainWorld('sproutg', {
-  getSettings: () => ipcRenderer.invoke('sproutg:get-settings'),
+  getSettings: async () => {
+    const settings = await ipcRenderer.invoke('sproutg:get-settings');
+    tabScope = settings?.tabScope || '';
+    return settings;
+  },
   getWorkSession: () => ipcRenderer.invoke('sproutg:get-work-session'),
-  saveWorkSession: (snapshot) => ipcRenderer.send('sproutg:save-work-session', snapshot),
+  saveWorkSession: (snapshot) => ipcRenderer.send('sproutg:save-work-session', snapshot, tabScope),
   copyMcc3ds: () => ipcRenderer.invoke('sproutg:copy-mcc-3ds'),
   setSetting: (partial) => ipcRenderer.invoke('sproutg:set-setting', partial),
   openSettings: () => ipcRenderer.invoke('sproutg:open-settings'),

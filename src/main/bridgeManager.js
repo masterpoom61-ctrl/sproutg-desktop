@@ -3,10 +3,9 @@ const EventEmitter = require('events');
 const crypto = require('crypto');
 const path = require('path');
 const { isReadAction } = require('../shared/actions');
+const core = require('./rustCore');
 
 const DEFAULT_TIMEOUT_MS = 30000;
-const READ_RETRIES = 1;
-const FULL_MCC_TIMEOUT_MS = 90000;
 const MAX_INFLIGHT = 6;
 const FRAME_RELAY_NAME = '__sproutgNativeBridge230';
 const FRAME_RELAY_MARKER = '__sproutgNativeBridge230Installed';
@@ -630,6 +629,11 @@ class BridgeManager extends EventEmitter {
 
   flushQueue() {
     const queuedAtStart = this.queue.length;
+    if (queuedAtStart>1 && this.ready && this.pending.size<MAX_INFLIGHT) {
+      const cutoff = Date.now()-15000;
+      const rank = item => item.createdAt < cutoff ? 0 : (item.priority ?? 1);
+      this.queue.sort((a,b)=>rank(a)-rank(b));
+    }
     let scanned = 0;
     while (
       this.ready
@@ -659,29 +663,31 @@ class BridgeManager extends EventEmitter {
   }
 
   callApi(action, payload = {}, opts = {}) {
-    const fullMccRead = action === 'mcc.profile' && !payload?.fields;
+    const policy = core.run('bridge',{actions:[action],readOnly:isReadAction(action),fullProfile:!payload?.fields});
     return this.request({
       type: 'API_CALL',
       action,
       payload,
       onLateResult:opts.onLateResult,
-      timeoutMs: opts.timeoutMs || (fullMccRead ? FULL_MCC_TIMEOUT_MS : DEFAULT_TIMEOUT_MS),
+      priority: policy.priority,
+      timeoutMs: opts.timeoutMs || policy.timeoutMs,
       queueTimeoutMs: opts.queueTimeoutMs,
       minBridgeVersion: opts.minBridgeVersion,
-      retries: opts.retries ?? (isReadAction(action) && !fullMccRead ? READ_RETRIES : 0)
+      retries: opts.retries ?? policy.retries
     });
   }
 
   batchApi(calls = [], opts = {}) {
-    const readOnly = (Array.isArray(calls) ? calls : [])
-      .every((call) => isReadAction(call && call.action));
+    const actions = (Array.isArray(calls) ? calls : []).map(call=>call?.action);
+    const policy = core.run('bridge',{actions,readOnly:actions.every(isReadAction)});
     return this.request({
       type: 'API_BATCH',
       calls,
-      timeoutMs: opts.timeoutMs || DEFAULT_TIMEOUT_MS,
+      priority: policy.priority,
+      timeoutMs: opts.timeoutMs || policy.timeoutMs,
       queueTimeoutMs: opts.queueTimeoutMs,
       minBridgeVersion: opts.minBridgeVersion,
-      retries: opts.retries ?? (readOnly ? READ_RETRIES : 0)
+      retries: opts.retries ?? policy.retries
     });
   }
 

@@ -45,13 +45,25 @@
   </div>
   <main id="sproutgAppRoot">
 <div id="pageSelector" class="pageSelector hidden">
-    <div class="selectorCard">
-      <h2>Выберите раздел</h2>
-      <p>Откройте O1, MCC или Доп.Работу. Компании доступны в верхней панели.</p>
+    <div class="selectorCard" aria-labelledby="homeTitle">
+      <header class="selectorBrand">
+        <img src="../../assets/icon.png" width="56" height="56" alt="" />
+        <h2 id="homeTitle">SproutG</h2>
+        <span id="homeVersion"></span>
+      </header>
       <div class="selectorBtns">
-        <button class="btn btnPrimary" onclick="choosePage('O1')">O1</button>
-        <button class="btn" onclick="choosePage('MCC')">MCC</button>
-        <button class="btn" onclick="choosePage('EXTRA')">Доп.Работа</button>
+        <button type="button" class="sectionLink" onclick="choosePage('O1')">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20v-1a6.5 5.5 0 0 1 13 0v1M16 6h5m-5 4h5m-3 4h3"/></svg>
+          <span><b>O1</b><small>Профили и рабочие списки</small></span>
+        </button>
+        <button type="button" class="sectionLink" onclick="choosePage('MCC')">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="2" width="8" height="6" rx="1.5"/><path d="M12 8v4H5v4m7-4h7v4"/><rect x="2" y="16" width="6" height="5" rx="1.5"/><rect x="16" y="16" width="6" height="5" rx="1.5"/></svg>
+          <span><b>MCC</b><small>Группы и аккаунты</small></span>
+        </button>
+        <button type="button" class="sectionLink" onclick="choosePage('EXTRA')">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h3M8 14l3 3 5-6"/><rect x="9" y="2" width="6" height="5" rx="1.5"/></svg>
+          <span><b>Доп. работа</b><small>Учёт выполненных задач</small></span>
+        </button>
       </div>
     </div>
   </div>
@@ -236,51 +248,15 @@
           <div id="mccErr" class="err"></div>
         </div>
 
-        <div class="panel panelCollapsible" data-panel-key="FarmA.ui.MCC.panel.filters.collapsed">
+        <div id="mccOverviewPanel" class="panel panelCollapsible" data-panel-key="FarmA.ui.MCC.panel.allmcc.collapsed">
           <div class="panelHeader" data-panel-header>
-            <h3>Фильтры</h3>
-            <span class="panelCaret">▾</span>
-          </div>
-          <div class="panelBody">
-            <div class="filtersGrid">
-            <div class="miniPanel">
-              <div class="row" style="margin-top:0;">
-                <select id="mccStageFilter" class="w220">
-                  <option value="D">MCC</option>
-                  <option value="T">Верификация</option>
-                  <option value="W">Речек</option>
-                </select>
-                <input id="mccStageFrom" type="date" class="w220"/>
-                <input id="mccStageTo" type="date" class="w220"/>
-                <button class="btn" onclick="mccApplyStageFilter()">Показать</button>
-                <button class="btn" onclick="mccClearStageFilter()">Сброс</button>
-              </div>
-              <div class="list" id="mccStageFilterList"></div>
-            </div>
-
-            <div class="miniPanel">
-              <div class="row" style="margin-top:0;">
-                <button class="btn btnPrimary" onclick="mccLoadWorkFilter('inwork')">В работе</button>
-                <button class="btn" onclick="mccLoadWorkFilter('review')">На рассмотрении</button>
-                <button class="btn" onclick="mccLoadWorkFilter('nospend')">Без расхода</button>
-                <button class="btn" onclick="mccLoadWorkFilter('active')">Актуальные</button>
-                <button class="btn" onclick="mccLoadWorkFilter('clear')">Сброс</button>
-              </div>
-              <div class="list" id="mccWorkFilterList"></div>
-            </div>
-            </div>
-            <div id="mccFilterErr" class="err"></div>
-          </div>
-        </div>
-
-        <div class="panel panelCollapsible" data-panel-key="FarmA.ui.MCC.panel.allmcc.collapsed">
-          <div class="panelHeader" data-panel-header>
-            <h3>Все MCC</h3>
+            <h3 title="Последние 5 000 строк. Поиск по имени охватывает весь лист.">Все MCC</h3>
             <span class="panelCaret">▾</span>
           </div>
           <div class="panelBody">
             <div class="row" style="margin-top:0;">
               <button class="btn" onclick="loadMccOverview()">Обновить</button>
+              <span class="overviewSummary" id="mccOverviewSummary" aria-live="polite"></span>
             </div>
             <div id="mccOverviewList" class="list workListTall"></div>
           </div>

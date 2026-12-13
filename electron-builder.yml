@@ -5,6 +5,9 @@ files:
   - "assets/**/*"
   - "sproutg.config.json"
 asar: true
+extraResources:
+  - from: out/native/sproutg.node
+    to: native/sproutg.node
 directories:
   buildResources: assets
 win:

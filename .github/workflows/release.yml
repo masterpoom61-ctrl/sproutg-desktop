@@ -80,6 +80,13 @@ jobs:
           # native exit code so pwsh does not fail this successful step.
           $global:LASTEXITCODE = 0
 
+      - name: Configure Rust for the Windows native module
+        shell: pwsh
+        run: |
+          rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal --component rustfmt
+          if ($LASTEXITCODE -ne 0) { throw "Rust toolchain unavailable" }
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value 'RUSTUP_TOOLCHAIN=stable-x86_64-pc-windows-msvc'
+
       - name: Install locked dependencies
         run: npm ci
 
@@ -88,6 +95,9 @@ jobs:
 
       - name: Build Windows installer without publishing
         run: npm run dist:win -- --publish never
+
+      - name: Verify native core and simulate the in-app GitHub update
+        run: node scripts/check-update.js dist
 
       - name: Stage and validate exact release assets
         id: assets

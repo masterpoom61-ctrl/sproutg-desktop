@@ -14,8 +14,6 @@
     setGroupNumber: { action: 'o1.setNumber', payload: ([row, group, enabled, identity]) => ({ row, group, enabled, identity }) },
 
     getMccProfile: { action: 'mcc.profile', payload: ([profileName]) => ({ profileName }) },
-    listMccProfilesByStageDate: { action: 'mcc.stageList', payload: ([stage, fromIso, toIso, limit]) => ({ stage, fromIso, toIso, limit }) },
-    getMccWorkFilter: { action: 'mcc.workList', payload: ([mode, limit]) => ({ mode, limit }) },
     getMccProfilesOverview: { action: 'mcc.overview', payload: ([limit]) => ({ limit }) },
     getMccVerificationDropdownPools: { action: 'mcc.verificationPools', payload: () => ({}) },
     updateMccCell: { action: 'mcc.updateCells', payload: ([row, col, value, identity]) => ({ row, updates: { [String(col || '').toUpperCase()]: value }, identity }) },
@@ -55,7 +53,7 @@
   const READ_ACTIONS = new Set([
     'meta.config', 'dropdown.maps',
     'o1.profileByName', 'o1.profileByRow', 'o1.profilesByRows', 'o1.appealRow', 'o1.lists', 'o1.workLists', 'o1.groupDateList', 'o1.cleanupList', 'o1.proxyFields',
-    'mcc.profile', 'mcc.overview', 'mcc.lists', 'mcc.stageList', 'mcc.workList', 'mcc.verificationPools', 'mcc.proxyFields',
+    'mcc.profile', 'mcc.overview', 'mcc.verificationPools', 'mcc.proxyFields',
     'apell.index', 'pass.lookupFios', 'pass.catalog', 'company.formMeta', 'company.checkDuplicate',
   ]);
   const DURABLE_ACTIONS = new Set([
@@ -213,7 +211,6 @@
       name === 'dropdown.maps' ||
       name === 'company.formMeta' ||
       name === 'o1.lists' ||
-      name === 'mcc.lists' ||
       name === 'mcc.verificationPools'
     ) {
       return { ttlMs: 60000, staleMs: 60000 };
@@ -236,7 +233,8 @@
   }
 
   function readGeneration(action) {
-    return cacheGeneration + '/' + (domainGenerations.get(readDomain(action)) || 0);
+    const domains = action === 'mcc.verificationPools' ? ['mcc','o1','pass'] : [readDomain(action)];
+    return [cacheGeneration, ...domains.map(key => domainGenerations.get(key) || 0)].join('/');
   }
 
   function invalidateDomains(domains) {
@@ -366,7 +364,7 @@
   });
 
   function isPriorityRead(action) {
-    return READ_ACTIONS.has(action) && /^(o1\.profile|mcc\.profile|company\.formMeta|o1\.lists|mcc\.lists)/.test(String(action || ''));
+    return READ_ACTIONS.has(action) && /^(o1\.profile|mcc\.profile|company\.formMeta|o1\.lists)/.test(String(action || ''));
   }
 
   function isProfileRead(action) {
@@ -389,7 +387,7 @@
         invalidateDomains(mutationDomains(action));
       }
 
-      if (cacheContext?.useCache && res?.ok === true) {
+      if (cacheContext?.useCache && opts.retain !== false && res?.ok === true) {
         if (cacheContext.generation === readGeneration(action)) {
           storeReadCache(cacheContext.key, action, res);
         }
@@ -470,35 +468,35 @@
     if (!spec) return { ok: false, error: `Unknown legacy API method: ${name}`, code: 'UNKNOWN_LEGACY_METHOD' };
     const opts = name === 'addCompanyRow' ? { cache: false, timeoutMs: 60000 } : {};
     const payload = spec.payload(Array.from(args || []));
-    if (name === 'getMccProfile') {
+    if (READ_ACTIONS.has(spec.action)) {
       try {
-        const result = await callApi(spec.action, payload, { fresh: true });
+        // A legacy read may join a concurrent request in the same revision.
+        // Never answer a manual refresh with a previously completed result.
+        const result = await callApi(spec.action, payload, {fresh:true, retain:false});
         if (!result?.ok) return result;
-        // Tabs edit their own copy of a profile obtained by a shared read.
-        return { ok: true, ...structuredClone(result.data), version: result.version, ts: result.ts,
+        const data = result.data && typeof result.data === 'object' ? result.data : {value:result.data};
+        return { ok: true, ...structuredClone(data), version: result.version, ts: result.ts,
           ...(result.revisions ? { revisions: result.revisions } : {}) };
       } catch (error) {
         return normalizeError(error);
       }
     }
     const durableAttempt = beginDurableAttempt(spec.action, payload);
-    const mutation = !READ_ACTIONS.has(spec.action);
-    const profileRequest = isProfileRead(spec.action);
-    if (mutation) setMutationPending(1);
-    setLoading(1, profileRequest);
+    setMutationPending(1);
+    setLoading(1, false);
     try {
       const res = await window.sproutg.legacyCall(spec.action, payload, opts);
       updateDurableFailure(spec.action, payload, res, durableAttempt);
       observeVersion(res);
-      if (!READ_ACTIONS.has(spec.action) && isSuccessfulResult(res) && !res?.queued) invalidateDomains(mutationDomains(spec.action));
+      if (isSuccessfulResult(res) && !res?.queued) invalidateDomains(mutationDomains(spec.action));
       return res;
     } catch (err) {
       const normalized = normalizeError(err);
       updateDurableFailure(spec.action, payload, normalized, durableAttempt);
       return normalized;
     } finally {
-      if (mutation) setMutationPending(-1);
-      setLoading(-1, profileRequest);
+      setMutationPending(-1);
+      setLoading(-1, false);
     }
   }
 
@@ -552,8 +550,6 @@
       { rows, value, oldProfileName },
       { cache: false }
     ),
-    getMccStageFilter: (stage, fromIso, toIso, limit) => callApi('mcc.stageList', { stage, fromIso, toIso, limit }),
-    getMccWorkFilter: (mode, limit) => callApi('mcc.workList', { mode, limit }),
     getMccOverview: (limit) => callApi('mcc.overview', { limit }),
     getApellDataIndex: (force) => callApi('apell.index', { force }),
     getO1AppealRowData: (row, identity) => callApi('o1.appealRow', { row, identity }),

@@ -12,9 +12,6 @@ const READ_ACTIONS = new Set([
   'o1.proxyFields',
   'mcc.profile',
   'mcc.overview',
-  'mcc.lists',
-  'mcc.stageList',
-  'mcc.workList',
   'mcc.verificationPools',
   'mcc.proxyFields',
   'apell.index',
@@ -42,11 +39,6 @@ const LEGACY_TO_ACTION = {
   setGroupNumber: { action: 'o1.setNumber', payload: ([row, group, enabled, identity]) => ({ row, group, enabled, identity }) },
 
   getMccProfile: { action: 'mcc.profile', payload: ([profileName]) => ({ profileName }) },
-  listMccProfilesByStageDate: {
-    action: 'mcc.stageList',
-    payload: ([stage, fromIso, toIso, limit]) => ({ stage, fromIso, toIso, limit })
-  },
-  getMccWorkFilter: { action: 'mcc.workList', payload: ([mode, limit]) => ({ mode, limit }) },
   getMccProfilesOverview: { action: 'mcc.overview', payload: ([limit]) => ({ limit }) },
   getMccVerificationDropdownPools: { action: 'mcc.verificationPools', payload: () => ({}) },
   updateMccCell: { action: 'mcc.updateCells', payload: ([row, col, value, identity]) => ({ row, updates: { [String(col || '').toUpperCase()]: value }, identity }) },

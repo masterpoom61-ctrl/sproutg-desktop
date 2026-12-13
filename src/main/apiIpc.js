@@ -11,6 +11,9 @@ function normalizeBridgeResult(result) {
       ok: false,
       error: result.error || 'Apps Script error',
       code: result.code || 'API_ERROR',
+      ...(Array.isArray(result.suggestions)
+        ? { suggestions:result.suggestions.filter(value => typeof value === 'string').slice(0, 20) }
+        : {}),
       version: result.version || '',
       ts: result.ts || ''
     };
@@ -84,6 +87,7 @@ function registerApiIpc(ipcMain, bridgeManager, store, options = {}) {
     bridgeManager,
     store,
     walPath: options.walPath,
+    commitStore: options.commitStore,
     getEndpointKey: options.getEndpointKey,
     onState: options.onQueueState,
     startupWriteBlock:options.getWriteIntegrityBlock?.() || null

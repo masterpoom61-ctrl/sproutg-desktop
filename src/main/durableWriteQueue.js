@@ -1,5 +1,5 @@
 const crypto = require('crypto');
-const { formatExpense } = require('../renderer/core/expense');
+const core = require('./rustCore');
 const fs = require('fs');
 const path = require('path');
 
@@ -9,7 +9,6 @@ const SNAPSHOT_STORE_KEY = 'pendingWritesSnapshot';
 const SNAPSHOT_SCHEMA_VERSION = 1;
 const MAX_COMPLETED_IDS = 5000;
 const MAX_CONFIRMED_WRITES = 256;
-const MAX_BATCH_SIZE = 80;
 const MAX_CELL_GROUPS_PER_BATCH = 4;
 const MAX_DIRECT_BATCH_SIZE = 8;
 // The deployed 2.3 bridge can spend over two minutes committing and synchronizing MCC.
@@ -43,10 +42,7 @@ function snapshotPayload(envelope) {
 }
 
 function snapshotChecksum(envelope) {
-  return crypto
-    .createHash('sha256')
-    .update(JSON.stringify(snapshotPayload(envelope)))
-    .digest('hex');
+  return core.checksum(JSON.stringify(snapshotPayload(envelope)));
 }
 
 function validateWalSnapshot(raw) {
@@ -112,33 +108,8 @@ function replaceFile(source, target) {
 function writeWalSnapshot(walPath, envelope) {
   const target = String(walPath || '').trim();
   if (!target) return;
-  const directory = path.dirname(target);
-  fs.mkdirSync(directory, { recursive:true });
-  const suffix = `${process.pid}-${Date.now()}-${crypto.randomBytes(6).toString('hex')}`;
-  const temp = `${target}.${suffix}.tmp`;
-  const backup = `${target}.bak`;
-  const backupTemp = `${backup}.${suffix}.tmp`;
-  const payload = snapshotPayload(envelope);
-  const serialized = JSON.stringify({ ...payload, checksum:snapshotChecksum(payload) });
-  try {
-    fs.writeFileSync(temp, serialized, { encoding:'utf8', flag:'wx' });
-    fsyncFile(temp);
-    if (fs.existsSync(target)) {
-      let currentIsValid = false;
-      try {
-        currentIsValid = !!validateWalSnapshot(JSON.parse(fs.readFileSync(target, 'utf8')));
-      } catch (_error) {}
-      if (currentIsValid) {
-        fs.copyFileSync(target, backupTemp);
-        fsyncFile(backupTemp);
-        replaceFile(backupTemp, backup);
-      }
-    }
-    replaceFile(temp, target);
-  } finally {
-    try { fs.rmSync(temp, { force:true }); } catch (_error) {}
-    try { fs.rmSync(backupTemp, { force:true }); } catch (_error) {}
-  }
+  const payload = JSON.stringify(snapshotPayload(envelope));
+  core.commit(target,payload,core.checksum(payload));
 }
 
 function blockedArchivePayload(raw) {
@@ -212,48 +183,40 @@ const ACTION_SPECS = new Map([
   ['pass.updateCell', {
     kind: 'direct',
     coalesce: true,
-    ackAfterMs: 1500,
-    target: (payload) => passTarget(payload)
+    ackAfterMs: 1500
   }],
   ['o1.toggleDeleted', {
     kind: 'direct',
     coalesce: true,
-    ackAfterMs: 400,
-    target: (payload) => identityTarget('o1-deleted', payload)
+    ackAfterMs: 400
   }],
   ['o1.setNumber', {
     kind: 'direct',
     coalesce: true,
-    ackAfterMs: 400,
-    target: (payload) => identityTarget('o1-number', payload, [payload?.group])
+    ackAfterMs: 400
   }],
   ['mcc.setUnderReviewBg', {
     kind: 'direct',
     coalesce: true,
-    ackAfterMs: 600,
-    target: (payload) => identityTarget('mcc-review', payload)
+    ackAfterMs: 600
   }],
   ['mcc.updateProfileName', {
     kind: 'direct',
-    ackAfterMs: 2000,
-    target: (payload) => encodeTarget('mcc-rename', [payload?.oldProfileName])
+    ackAfterMs: 2000
   }],
   ['mcc.toggleProfileDeleted', {
     kind: 'direct',
     coalesce: true,
-    ackAfterMs: 600,
-    target: (payload) => encodeTarget('mcc-profile-deleted', [payload?.profileName])
+    ackAfterMs: 600
   }],
   ['mcc.toggleAccountDeleted', {
     kind: 'direct',
     coalesce: true,
-    ackAfterMs: 400,
-    target: (payload) => identityTarget('mcc-account-deleted', payload)
+    ackAfterMs: 400
   }],
   ['company.addRow', {
     kind: 'direct',
-    ackAfterMs: 1500,
-    target: (payload) => encodeTarget('company', [payload?.values?.[0]])
+    ackAfterMs: 1500
   }]
 ]);
 
@@ -262,238 +225,50 @@ function cloneJson(value) {
 }
 
 function cleanUpdates(updates) {
-  if (!updates || typeof updates !== 'object' || Array.isArray(updates)) return null;
-  const out = {};
-  for (const [rawCol, value] of Object.entries(updates)) {
-    const col = String(rawCol || '').trim().toUpperCase();
-    if (!/^[A-Z]{1,3}$/.test(col)) return null;
-    if (value == null) {
-      out[col] = '';
-    } else if (
-      typeof value === 'string'
-      || typeof value === 'boolean'
-      || (typeof value === 'number' && Number.isFinite(value))
-    ) {
-      out[col] = value;
-    } else {
-      return null;
-    }
-  }
-  return out;
+  return encodableCells(updates) ? core.run('updates',updates) : null;
+}
+
+function encodableCells(fields) {
+  // JSON.stringify would turn NaN/Infinity into a destructive null (clear).
+  return !!fields && Object.values(fields).every(value=>value==null ||
+    typeof value==='string' || typeof value==='boolean' || Number.isFinite(value));
 }
 
 function cleanIdentity(identity) {
-  const raw = identity && typeof identity === 'object' ? identity : {};
-  return {
-    profileName: String(raw.profileName || raw.profile || '').trim(),
-    accountName: String(raw.accountName || raw.account || '').trim()
-  };
+  return core.run('identity',identity);
 }
 
-function encodeTarget(prefix, values) {
-  const parts = (Array.isArray(values) ? values : [values])
-    .map((value) => String(value ?? '').trim());
-  return `${String(prefix || '').trim()}:${JSON.stringify(parts)}`;
+function targetKey(action,payload) {
+  return core.run('target',{action,payload});
 }
 
-function identityTarget(prefix, payload, extra = []) {
+function serverIdentityKey(action,payload) {
   const identity = cleanIdentity(payload?.identity);
-  const suffix = Array.isArray(extra) ? extra : [extra];
-  const profile = identity.profileName;
-  const account = identity.accountName;
-  if (profile) return encodeTarget(`${prefix}:identity`, [profile, account, ...suffix]);
-  const row = Number(payload?.row) || String(payload?.row || '');
-  return encodeTarget(`${prefix}:row`, [row, ...suffix]);
+  return identity.profileName ? JSON.stringify([action,identity.profileName,identity.accountName]) : '';
 }
 
-function passTarget(payload) {
-  const col = String(payload?.col || '').trim().toUpperCase();
-  const identity = payload?.identity;
-  const row = Number(payload?.row) || String(payload?.row || '');
-  if (
-    identity
-    && typeof identity === 'object'
-    && Object.prototype.hasOwnProperty.call(identity, 'expectedValue')
-  ) {
-    return encodeTarget('pass:expected', [col, identity.expectedValue]);
-  }
-  return encodeTarget('pass:row', [row, col]);
+function partitionServerSafeGroups(action,groups,maxGroups=MAX_CELL_GROUPS_PER_BATCH) {
+  const sizes = core.run('partition',{
+    action,limit:maxGroups,
+    groups:groups.map(g=>({identity:g.payload.identity,writer:g.items?.[0]?.writerId}))
+  });
+  let start=0;
+  return sizes.map(size=>groups.slice(start,start+=size));
 }
 
-function targetKey(action, payload) {
-  const spec = ACTION_SPECS.get(action);
-  if (spec?.kind === 'cells') return identityTarget(action, payload);
-  if (typeof spec?.target === 'function') return spec.target(payload);
-  return `${action}:${JSON.stringify(payload || {})}`;
+function planQueue(items,options={}) {
+  // Avoid copying cell contents into scheduling decisions.
+  return core.run('plan',{...options,items:items.map(item=>({
+    id:item.id,seq:item.seq,action:item.action,blocked:item.blocked,
+    endpointKey:item.endpointKey,nextAttemptAt:item.nextAttemptAt,
+    payload:item.kind==='cells' ? {identity:item.payload.identity} : item.payload
+  }))});
 }
 
-function serverIdentityKey(action, payload) {
-  const identity = cleanIdentity(payload?.identity);
-  const profile = identity.profileName;
-  if (!profile) return '';
-  const account = identity.accountName;
-  return encodeTarget('server-identity', [action, profile, account]);
-}
-
-function partitionServerSafeGroups(action, groups, maxGroups = MAX_CELL_GROUPS_PER_BATCH) {
-  const batches = [];
-  let current = [];
-  let identities = new Set();
-  const batchLimit = Math.max(1, Number(maxGroups) || MAX_CELL_GROUPS_PER_BATCH);
-  for (const group of groups) {
-    const identityKey = serverIdentityKey(action, group.payload);
-    if (
-      current.length
-      && (
-        current.length >= batchLimit
-        || group.items?.[0]?.writerId !== current[0].items?.[0]?.writerId
-        || (identityKey && identities.has(identityKey))
-      )
-    ) {
-      batches.push(current);
-      current = [];
-      identities = new Set();
-    }
-    current.push(group);
-    if (identityKey) identities.add(identityKey);
-  }
-  if (current.length) batches.push(current);
-  return batches;
-}
-
-function referencedMccProfile(item) {
-  if (!item || typeof item !== 'object') return '';
-  const action = String(item.action || '');
-  if (
-    action === 'mcc.updateCells'
-    || action === 'mcc.setUnderReviewBg'
-    || action === 'mcc.toggleAccountDeleted'
-  ) {
-    return cleanIdentity(item.payload?.identity).profileName;
-  }
-  if (action === 'mcc.toggleProfileDeleted') {
-    return String(item.payload?.profileName || '').trim();
-  }
-  if (action === 'mcc.updateProfileName') {
-    return String(item.payload?.oldProfileName || '').trim();
-  }
-  return '';
-}
-
-function passCausalPredecessor(candidate, item) {
-  if (
-    candidate?.action !== 'pass.updateCell'
-    || item?.action !== 'pass.updateCell'
-  ) return false;
-  const candidateCol = String(candidate.payload?.col || '').trim().toUpperCase();
-  const itemCol = String(item.payload?.col || '').trim().toUpperCase();
-  const candidateValue = String(candidate.payload?.value ?? '').trim();
-  const itemExpected = String(item.payload?.identity?.expectedValue ?? '').trim();
-  return !!candidateCol && candidateCol === itemCol && candidateValue === itemExpected;
-}
-
-function chainPassExpectedValue(item, pendingItems) {
-  if (item?.action !== 'pass.updateCell') return;
-  let expected = String(item.payload?.identity?.expectedValue ?? '').trim();
-  const candidates = Array.from(pendingItems || [])
-    .filter((candidate) => (
-      candidate?.action === 'pass.updateCell'
-      && Number(candidate.seq || 0) < Number(item.seq || 0)
-      && String(candidate.payload?.col || '').trim().toUpperCase()
-        === String(item.payload?.col || '').trim().toUpperCase()
-    ))
-    .sort((a, b) => Number(a.seq || 0) - Number(b.seq || 0));
-  for (const candidate of candidates) {
-    const candidateExpected = String(candidate.payload?.identity?.expectedValue ?? '').trim();
-    if (candidateExpected !== expected) continue;
-    expected = String(candidate.payload?.value ?? '').trim();
-  }
-  item.payload.identity.expectedValue = expected;
-}
-
-function hasPendingRenameDependency(item, pendingItems) {
-  return Array.from(pendingItems || []).some((candidate) => (
-    isCausalPredecessor(candidate, item)
-  ));
-}
-
-function isCausalPredecessor(candidate, item) {
-  if (
-    !candidate
-    || !item
-    || candidate.id === item.id
-    || Number(candidate.seq || 0) >= Number(item.seq || 0)
-  ) return false;
-  if (passCausalPredecessor(candidate, item)) return true;
-  const profileName = referencedMccProfile(item);
-  if (!profileName) return false;
-  if (
-    candidate.action === 'mcc.updateProfileName'
-    && String(candidate.payload?.value || '').trim() === profileName
-  ) return true;
-  if (item.action !== 'mcc.updateProfileName') return false;
-  const oldProfileName = String(item.payload?.oldProfileName || '').trim();
-  return !!oldProfileName && referencedMccProfile(candidate) === oldProfileName;
-}
-
-function causalDescendantIds(seedIds, pendingItems) {
-  const selected = new Set(Array.from(seedIds || []).map(String).filter(Boolean));
-  const ordered = Array.from(pendingItems || [])
-    .filter(Boolean)
-    .sort((a, b) => Number(a.seq || 0) - Number(b.seq || 0));
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const item of ordered) {
-      if (selected.has(String(item.id || ''))) continue;
-      if (ordered.some((candidate) => (
-        selected.has(String(candidate.id || ''))
-        && isCausalPredecessor(candidate, item)
-      ))) {
-        selected.add(String(item.id || ''));
-        changed = true;
-      }
-    }
-  }
-  return selected;
-}
-
-function dependencyBlockedIds(pendingItems) {
-  const items = Array.from(pendingItems || []);
-  const blockedIds = new Set(
-    items.filter((item) => item?.blocked).map((item) => String(item.id || ''))
-  );
-  const closure = causalDescendantIds(blockedIds, items);
-  for (const id of blockedIds) closure.delete(id);
-  return closure;
-}
-
-function dependencyReadyAt(item, pendingItems) {
-  let readyAt = Number(item?.nextAttemptAt || 0);
-  const profileName = referencedMccProfile(item);
-  for (const candidate of Array.from(pendingItems || [])) {
-    if (
-      candidate
-      && candidate.id !== item.id
-      && Number(candidate.seq || 0) < Number(item.seq || 0)
-    ) {
-      if (passCausalPredecessor(candidate, item)) {
-        if (candidate.blocked) return Infinity;
-        readyAt = Math.max(readyAt, Number(candidate.nextAttemptAt || 0));
-        continue;
-      }
-      if (!profileName) continue;
-      const renameToProfile = candidate.action === 'mcc.updateProfileName'
-        && String(candidate.payload?.value || '').trim() === profileName;
-      const earlierOldProfileMutation = item.action === 'mcc.updateProfileName'
-        && referencedMccProfile(candidate) === String(item.payload?.oldProfileName || '').trim();
-      if (renameToProfile || earlierOldProfileMutation) {
-        if (candidate.blocked) return Infinity;
-        readyAt = Math.max(readyAt, Number(candidate.nextAttemptAt || 0));
-      }
-    }
-  }
-  return readyAt;
+function dependencyBlockedIds(items) {
+  const explicit = new Set(items.filter(item=>item.blocked).map(item=>item.id));
+  if (!explicit.size) return new Set();
+  return new Set(planQueue(items).blocked.filter(id=>!explicit.has(id)));
 }
 
 function normalizeEndpointKey(value) {
@@ -509,121 +284,20 @@ function normalizeEndpointKey(value) {
   }
 }
 
-function normalizeDirectPayload(action, payload) {
-  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
-  let cloned;
-  try {
-    cloned = cloneJson(payload);
-  } catch (_error) {
-    return null;
-  }
-
-  switch (action) {
-    case 'pass.updateCell': {
-      const row = Number(cloned.row);
-      const col = String(cloned.col || '').trim().toUpperCase();
-      const identity = cloned.identity && typeof cloned.identity === 'object'
-        ? cloned.identity
-        : null;
-      if (
-        !Number.isSafeInteger(row)
-        || row < 1
-        || !/^[A-Z]{1,3}$/.test(col)
-        || !identity
-        || !Object.prototype.hasOwnProperty.call(identity, 'expectedValue')
-      ) {
-        return null;
-      }
-      return {
-        row,
-        col,
-        value: String(cloned.value ?? '').trim(),
-        identity: { expectedValue: String(identity.expectedValue ?? '').trim() }
-      };
-    }
-    case 'o1.toggleDeleted':
-    case 'mcc.toggleAccountDeleted': {
-      const row = Number(cloned.row);
-      if (!Number.isSafeInteger(row) || row < 2) return null;
-      if (typeof cloned.enabled !== 'boolean') return null;
-      cloned.row = row;
-      cloned.identity = cleanIdentity(cloned.identity);
-      if (
-        !cloned.identity.profileName
-        || (action === 'mcc.toggleAccountDeleted' && !cloned.identity.accountName)
-      ) return null;
-      cloned.enabled = !!cloned.enabled;
-      return cloned;
-    }
-    case 'o1.setNumber': {
-      const row = Number(cloned.row);
-      const group = String(cloned.group || cloned.groupName || '').trim();
-      if (!Number.isSafeInteger(row) || row < 2 || !group || typeof cloned.enabled !== 'boolean') return null;
-      cloned.row = row;
-      cloned.group = group;
-      cloned.enabled = !!cloned.enabled;
-      cloned.identity = cleanIdentity(cloned.identity);
-      if (!cloned.identity.profileName) return null;
-      return cloned;
-    }
-    case 'mcc.setUnderReviewBg': {
-      const row = Number(cloned.row);
-      if (!Number.isSafeInteger(row) || row < 2) return null;
-      cloned.row = row;
-      cloned.identity = cleanIdentity(cloned.identity);
-      if (!cloned.identity.profileName || !cloned.identity.accountName) return null;
-      return cloned;
-    }
-    case 'mcc.updateProfileName': {
-      const rows = Array.isArray(cloned.rows)
-        ? Array.from(new Set(cloned.rows.map(Number).filter((row) => Number.isSafeInteger(row) && row >= 2)))
-        : [];
-      const value = String(cloned.value || cloned.profileName || '').trim();
-      const oldProfileName = String(cloned.oldProfileName || '').trim();
-      if (!rows.length || !value || !oldProfileName) return null;
-      return { rows, value, oldProfileName };
-    }
-    case 'mcc.toggleProfileDeleted': {
-      const profileName = String(cloned.profileName || cloned.name || '').trim();
-      if (!profileName || typeof cloned.enabled !== 'boolean') return null;
-      return { profileName, enabled: cloned.enabled };
-    }
-    case 'company.addRow': {
-      const values = Array.isArray(cloned.values) ? cloned.values.map((value) => String(value ?? '').trim()) : [];
-      if (values.length !== 6 || values.some((value) => !value)) return null;
-      if (!/^EE\d{9}$/.test(values[4]) || !/^\d{9}$/.test(values[5])) return null;
-      return { values };
-    }
-    default:
-      return cloned;
-  }
-}
-
 function normalizeStoredItem(raw, fallbackEndpointKey = '') {
   const action = String(raw?.action || '').trim();
   const spec = ACTION_SPECS.get(action);
   if (!spec) return null;
-
+  if (spec.kind==='cells' && !encodableCells(raw?.payload?.updates ?? raw?.payload?.cells)) return null;
   let payload;
-  if (spec.kind === 'cells') {
-    const row = Number(raw?.payload?.row);
-    const updates = cleanUpdates(raw?.payload?.updates || raw?.payload?.cells);
-    if (!Number.isSafeInteger(row) || row < 2 || !updates || !Object.keys(updates).length) return null;
-    payload = {
-      row,
-      updates,
-      identity: cleanIdentity(raw?.payload?.identity)
-    };
-    if (
-      !payload.identity.profileName
-      || (action === 'mcc.updateCells' && !payload.identity.accountName)
-    ) return null;
-  } else {
-    payload = normalizeDirectPayload(action, raw?.payload);
-    if (!payload) return null;
+  try {
+    payload = core.run('normalize',{action,payload:raw.payload});
+  } catch (_error) {
+    return null;
   }
-
+  if (!payload) return null;
   const seq = Number(raw?.seq || 0) || Date.now();
+  if (!Number.isSafeInteger(seq) || seq < 1) return null;
   if (raw?.writerId && !/^[a-zA-Z0-9_-]{1,100}$/.test(raw.writerId)) return null;
   return {
     ...(raw?.writerId ? { writerId:raw.writerId } : {}),
@@ -694,50 +368,6 @@ function confirmationTarget(item) {
   return {};
 }
 
-const PERMANENT_FAILURE_CODES = new Set([
-  'BAD_ROW',
-  'BAD_COL',
-  'BAD_DATE',
-  'BAD_WRITE',
-  'WRITE_ID_CONFLICT',
-  'SHEET_WRITE_REJECTED',
-  'VALIDATION_FAILED',
-  'NO_UPDATES',
-  'SHEET_EMPTY',
-  'IDENTITY_COLUMN_PROTECTED',
-  'COMPANY_CONFLICT',
-  'COMPANY_SHEET_FULL',
-  'COMPANY_TARGET_OCCUPIED',
-  'PASS_WRITE_SUPERSEDED_EXTERNALLY',
-  'PASS_WRITE_ID_CONFLICT',
-  'PASS_WRITE_OUTCOME_UNCERTAIN',
-  'MCC_RENAME_TARGET_EXISTS',
-  'MCC_RENAME_WRITE_ID_CONFLICT',
-  'MCC_RENAME_OUTCOME_UNCERTAIN',
-  'PARTIAL_WRITE'
-]);
-
-function isPermanentFailure(message, code) {
-  const normalizedCode = String(code || '').toUpperCase().trim();
-  if (
-    PERMANENT_FAILURE_CODES.has(normalizedCode)
-    || /(?:^|_)(?:IDENTITY_(?:NOT_FOUND|AMBIGUOUS|REQUIRED)|NOT_FOUND|AMBIGUOUS|CONFLICT|REQUIRED)$/.test(normalizedCode)
-  ) return true;
-  const text = String(message || '').toLowerCase();
-  return [
-    'bad row',
-    'bad col',
-    'bad date',
-    'not found',
-    'duplicate',
-    'дубли',
-    'не найден',
-    'некоррект',
-    'unknown action',
-    'no updates'
-  ].some((part) => text.includes(part));
-}
-
 class DurableWriteQueue {
   constructor({
     bridgeManager,
@@ -746,10 +376,12 @@ class DurableWriteQueue {
     onState,
     walPath,
     blockedArchiveDir,
+    commitStore,
     startupWriteBlock
   } = {}) {
     this.bridgeManager = bridgeManager;
     this.store = store;
+    this.commitStore = commitStore;
     this.walPath = String(walPath || '').trim();
     this.blockedArchiveDir = String(
       blockedArchiveDir
@@ -858,6 +490,9 @@ class DurableWriteQueue {
         if (id) this.completedIds.add(String(id));
       }
     }
+    // Completed write IDs also carry the sender counter. Survives a clock
+    // adjustment and an empty pending list without changing the v2 WAL schema.
+    this.seq = Math.max(this.seq,core.run('sequence',{completedIds:[...this.completedIds]}));
     const restoredById = new Map();
     const authoritative = snapshot ? snapshot.items : [...backup, ...primary];
     for (const raw of authoritative) {
@@ -889,6 +524,9 @@ class DurableWriteQueue {
       this.restoreError = `В очереди найдено неподдерживаемых записей: ${this.quarantinedRecords.length}`;
     }
     for (const item of restoredById.values()) {
+      // A writer is durably assigned before dispatch. A crash may happen
+      // before a timeout increments attempts, so probe first on recovery.
+      if (item.kind==='cells' && item.writerId) item.attempts = Math.max(1,item.attempts);
       this.pending.set(item.id, item);
       this.completedIds.delete(item.id);
       this.seq = Math.max(this.seq, item.seq);
@@ -992,11 +630,10 @@ class DurableWriteQueue {
     // Existing WAL entries keep their original values and server receipt identities.
     const expenseCol = action === 'mcc.updateCells' ? 'X' : action === 'o1.updateCells' ? 'BS' : null;
     if (expenseCol && Object.hasOwn(normalized.payload.updates, expenseCol)) {
-      const amount = formatExpense(normalized.payload.updates[expenseCol]);
+      const amount = core.run('expense',String(normalized.payload.updates[expenseCol]));
       if (amount === null) return Promise.resolve({ ok:false, code:'BAD_WRITE', error:'Введите расход с точностью до сотых.' });
       normalized.payload.updates[expenseCol] = amount;
     }
-    chainPassExpectedValue(normalized, this.pending.values());
     const superseded = this.removeSuperseded(normalized);
     this.pending.set(normalized.id, normalized);
     this.completedIds.delete(normalized.id);
@@ -1029,47 +666,30 @@ class DurableWriteQueue {
   }
 
   removeSuperseded(newItem) {
+    if (!this.pending.size) return [];
+    const peers = [...this.pending.values()].filter(item=>item.action===newItem.action);
+    const plan = core.run('enqueue',{item:newItem,items:peers,inflight:[...this.inflight]});
+    if (newItem.action==='pass.updateCell') newItem.payload.identity.expectedValue = plan.expectedValue;
     const superseded = [];
-    const newKey = targetKey(newItem.action, newItem.payload);
-    const newSpec = ACTION_SPECS.get(newItem.action);
-    for (const oldItem of this.pending.values()) {
-      if (this.inflight.has(oldItem.id)) continue;
-      if (oldItem.action !== newItem.action) continue;
-      if (targetKey(oldItem.action, oldItem.payload) !== newKey) continue;
-
-      if (newSpec?.kind === 'cells') {
-        for (const col of Object.keys(newItem.payload.updates)) delete oldItem.payload.updates[col];
-        if (Object.keys(oldItem.payload.updates).length) continue;
-      } else if (!newSpec?.coalesce) {
-        continue;
+    for (const [id,updates] of plan.changes) {
+      if (updates) {
+        this.pending.get(id).payload.updates = updates;
+      } else {
+        this.pending.delete(id);
+        this.markCompletedId(id);
+        superseded.push(id);
       }
-
-      this.pending.delete(oldItem.id);
-      this.markCompletedId(oldItem.id);
-      superseded.push(oldItem.id);
     }
     return superseded;
   }
 
   shouldRetryAfterFailure(item) {
-    if (item.kind !== 'cells') {
-      const spec = ACTION_SPECS.get(item.action);
-      if (!spec?.coalesce) return true;
-      const itemKey = targetKey(item.action, item.payload);
-      return !Array.from(this.pending.values()).some((newer) => (
-        newer.id !== item.id
-        && newer.seq > item.seq
-        && newer.action === item.action
-        && targetKey(newer.action, newer.payload) === itemKey
-      ));
-    }
-    const itemKey = targetKey(item.action, item.payload);
-    for (const newer of this.pending.values()) {
-      if (newer.id === item.id || newer.seq <= item.seq) continue;
-      if (targetKey(newer.action, newer.payload) !== itemKey) continue;
-      for (const col of Object.keys(newer.payload.updates)) delete item.payload.updates[col];
-    }
-    return Object.keys(item.payload.updates).length > 0;
+    const newer = [...this.pending.values()].filter(x=>x.action===item.action && x.seq>item.seq);
+    if (!newer.length) return true;
+    const kept = core.run('retry',{item,items:newer});
+    if (!kept) return false;
+    if (item.kind==='cells') item.payload.updates = kept;
+    return true;
   }
 
   schedule(delayMs = 50) {
@@ -1100,20 +720,14 @@ class DurableWriteQueue {
       this.emitState();
       return;
     }
-    const now = Date.now();
-    const endpointKey = this.currentEndpointKey();
-    const allPendingItems = Array.from(this.pending.values());
-    const dependencyBlocked = dependencyBlockedIds(allPendingItems);
-    const ready = allPendingItems
-      .filter((item) => (
-        !this.inflight.has(item.id)
-        && !item.blocked
-        && !dependencyBlocked.has(item.id)
-        && item.endpointKey === endpointKey
-        && Number(item.nextAttemptAt || 0) <= now
-      ))
-      .sort((a, b) => a.seq - b.seq)
-      .slice(0, MAX_BATCH_SIZE);
+    const schedule = planQueue([...this.pending.values()],{
+      now:Date.now(),endpoint:this.currentEndpointKey(),inflight:[...this.inflight]
+    });
+    const ready = schedule.ready.map(id=>this.pending.get(id));
+    const parents = new Map(schedule.dependencies);
+    const canSend = item => this.pending.get(item.id) === item
+      && item.endpointKey === this.currentEndpointKey()
+      && !parents.get(item.id)?.some(id=>this.pending.has(id));
 
     if (!ready.length) {
       this.scheduleNextRetry();
@@ -1129,7 +743,7 @@ class DurableWriteQueue {
       // for cell batching (and vice versa).
       for (let offset = 0; offset < ready.length;) {
         const first = ready[offset];
-        if (hasPendingRenameDependency(first, this.pending.values())) {
+        if (!canSend(first)) {
           offset += 1;
           continue;
         }
@@ -1139,7 +753,7 @@ class DurableWriteQueue {
             end < ready.length
             && ready[end].kind === 'cells'
             && ready[end].action === first.action
-            && !hasPendingRenameDependency(ready[end], this.pending.values())
+            && canSend(ready[end])
           ) end += 1;
           await this.flushCellAction(first.action, ready.slice(offset, end));
         } else {
@@ -1148,7 +762,7 @@ class DurableWriteQueue {
             && ready[end].kind !== 'cells'
             && first.action !== 'mcc.updateProfileName'
             && ready[end].action !== 'mcc.updateProfileName'
-            && !hasPendingRenameDependency(ready[end], this.pending.values())
+            && canSend(ready[end])
           ) end += 1;
           await this.flushDirectItems(ready.slice(offset, end));
         }
@@ -1281,11 +895,13 @@ class DurableWriteQueue {
       if (useReceipts && result?.ok === true) {
         const item = group.items[0];
         if (this.pending.get(item.id) !== item) continue;
-        const valid = result.writeId === item.id && Object.keys(item.payload.updates).every(
-          col => Object.hasOwn(result.applied || {}, col) || result.supersededColumns?.includes(col)
-        );
-        if (!valid) {
-          if (!late) this.markFailed(item, 'Сервер не подтвердил идентификатор и поля записи', 'MISSING_WRITE_RECEIPT');
+        const verdict = core.run('receipt',{item,result,sent:group.payload.updates});
+        if (verdict !== 'accepted') {
+          if (!late && verdict === 'conflict') {
+            this.markFailed(item,'Квитанция не совпадает с отправленными значениями','WRITE_RECEIPT_CONFLICT');
+          } else if (!late) {
+            this.markFailed(item,'Сервер не подтвердил идентификатор и поля записи','MISSING_WRITE_RECEIPT');
+          }
           continue;
         }
       }
@@ -1422,12 +1038,10 @@ class DurableWriteQueue {
     item.lastError = String(error || 'Ошибка сохранения');
     item.lastErrorCode = String(code || item.lastResultCode || '');
     delete item.lastResultCode;
-    item.blocked = isPermanentFailure(item.lastError, item.lastErrorCode);
-    const delay = item.blocked
-      ? 5 * 60 * 1000
-      : (item.attempts <= 2
-          ? 900 * item.attempts
-          : Math.min(60000, 5000 * Math.pow(2, Math.min(4, item.attempts - 3))));
+    const {blocked,delay} = core.run('failure',{
+      error:item.lastError,code:item.lastErrorCode,attempts:item.attempts
+    });
+    item.blocked = blocked;
     item.nextAttemptAt = Date.now() + delay;
     this.resolveWaiter(item.id, durableAck(item, {
       retrying: !item.blocked,
@@ -1463,23 +1077,11 @@ class DurableWriteQueue {
       return;
     }
     if (!this.pending.size) return;
-    const endpointKey = this.currentEndpointKey();
-    const allItems = Array.from(this.pending.values());
-    const dependencyBlocked = dependencyBlockedIds(allItems);
-    const currentItems = allItems
-      .filter((item) => (
-        item.endpointKey === endpointKey
-        && !this.inflight.has(item.id)
-        && !item.blocked
-        && !dependencyBlocked.has(item.id)
-      ));
-    if (!currentItems.length) return;
-    const now = Date.now();
-    let nextAt = Infinity;
-    for (const item of currentItems) {
-      nextAt = Math.min(nextAt, dependencyReadyAt(item, allItems));
-    }
+    const {nextAt} = planQueue([...this.pending.values()],{
+      endpoint:this.currentEndpointKey(),inflight:[...this.inflight]
+    });
     if (!Number.isFinite(nextAt)) return;
+    const now = Date.now();
     const delay = Math.max(80, Math.min(60000, nextAt - now));
     this.schedule(delay);
   }
@@ -1571,14 +1173,12 @@ class DurableWriteQueue {
     const seeds = pendingItems.filter((item) => (
       item.blocked && (!requested || requested.has(item.id))
     ));
-    const archiveIds = causalDescendantIds(
-      seeds.map((item) => item.id),
-      pendingItems
-    );
+    const archiveIds = new Set(planQueue(pendingItems,{seeds:seeds.map(item=>item.id)}).blocked);
     const items = pendingItems.filter((item) => archiveIds.has(item.id));
     if (!items.length) return { ok:true, archived:0, path:'' };
     const serializable = items.map((item) => ({
       id:item.id,
+      ...(item.writerId ? {writerId:item.writerId} : {}),
       action:item.action,
       kind:item.kind,
       payload:item.payload,
@@ -1728,13 +1328,24 @@ class DurableWriteQueue {
       completedIds: Array.from(this.completedIds).slice(-MAX_COMPLETED_IDS),
       items: serializable
     };
-    const envelope = { ...payload, checksum:snapshotChecksum(payload) };
+    const encoded = JSON.stringify(payload);
+    const envelope = { ...payload, checksum:core.checksum(encoded) };
 
     // Commit a checksummed, independently recoverable WAL generation first.
     // The electron-store snapshot is the second authoritative copy; the two
     // legacy arrays remain compatibility mirrors for v2.2.2 rollback.
     this.persistenceDirty = true;
-    writeWalSnapshot(this.walPath, envelope);
+    if (this.walPath) core.commit(this.walPath,encoded,envelope.checksum);
+    // electron-store supports one atomic object update. Keep key-only store
+    // adapters (including the compatibility model) working without a new schema.
+    if (this.commitStore) {
+      this.commitStore({[SNAPSHOT_STORE_KEY]:envelope,[STORE_KEY]:serializable,[BACKUP_STORE_KEY]:serializable});
+      this.snapshotRevision = revision;
+      this.persistenceDirty = false;
+      this.lastPersistError = '';
+      this.emitState();
+      return;
+    }
     this.store.set(SNAPSHOT_STORE_KEY, envelope);
     this.snapshotRevision = revision;
     this.persistenceDirty = false;

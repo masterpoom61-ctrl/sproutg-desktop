@@ -6,7 +6,7 @@ const { isReadAction } = require('../shared/actions');
 const core = require('./rustCore');
 
 const DEFAULT_TIMEOUT_MS = 30000;
-const MAX_INFLIGHT = 6;
+const { MAX_INFLIGHT, normalizedEndpoint, versionAtLeast } = require('./bridgeProtocol');
 const FRAME_RELAY_NAME = '__sproutgNativeBridge230';
 const FRAME_RELAY_MARKER = '__sproutgNativeBridge230Installed';
 
@@ -39,34 +39,6 @@ function buildFramePostScript(message) {
     window.postMessage(${serializeForFrame(message)}, window.location.origin);
     return true;
   })()`;
-}
-
-function normalizedEndpoint(value) {
-  const raw = String(value || '').trim();
-  if (!raw) return '';
-  try {
-    const url = new URL(raw);
-    url.hash = '';
-    url.search = '';
-    return url.toString().replace(/\/+$/, '');
-  } catch (_error) {
-    return raw.replace(/\/+$/, '');
-  }
-}
-
-function parseVersion(value) {
-  const match = String(value || '').match(/(\d+)\.(\d+)\.(\d+)/);
-  return match ? match.slice(1).map(Number) : null;
-}
-
-function versionAtLeast(value, wanted) {
-  const left = parseVersion(value);
-  const right = parseVersion(wanted);
-  if (!left || !right) return false;
-  for (let index = 0; index < 3; index += 1) {
-    if (left[index] !== right[index]) return left[index] > right[index];
-  }
-  return true;
 }
 
 function isAllowedBridgeUrl(value) {

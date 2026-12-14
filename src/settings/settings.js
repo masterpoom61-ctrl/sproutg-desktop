@@ -118,7 +118,7 @@ let updateStateUi = { status:'idle' };
 // чтобы раздел "История обновлений" в настройках всегда был актуален для пользователей.
 const RELEASE_HISTORY = [
   {
-    version: '3.1.0',
+    version: '3.1.1',
     date: '2026-12-14',
     changes: [
       'Перенесли SproutG на Rust и Tauri 2. Экран приложения открывается с компьютера через системный WebView2.',

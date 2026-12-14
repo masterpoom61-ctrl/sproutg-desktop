@@ -6,7 +6,7 @@ const {
   MAX_INFLIGHT,
   normalizedEndpoint,
   versionAtLeast
-} = require("../src/main/bridgeManager");
+} = require("../src/main/bridgeProtocol");
 
 test("endpoint normalization strips query, fragment, and trailing slash", () => {
   assert.equal(

@@ -15,7 +15,7 @@
       return send({ok:true,page:location.pathname});
     }
     const a=window.sproutg;
-    assert(document.getElementById('homeVersion').textContent==='v3.1.0','version');
+    assert(document.getElementById('homeVersion').textContent==='v3.1.1','version');
     assert(document.querySelectorAll('#pageSelector .sectionLink').length===3,'home');
     assert(document.querySelectorAll('#pageMcc .filtersGrid').length===0,'filters');
     assert(!document.querySelector('[onclick]'),'inline click handler');

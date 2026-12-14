@@ -32,8 +32,15 @@ input,textarea,select{user-select:text;}
   user-select:none;
 }
 .drag{ -webkit-app-region:drag; display:flex; align-items:center; gap:10px; }
-.topbar__center{flex:1;}
-.topbar__right{display:flex;align-items:center;gap:8px;}
+.topbar__left{
+  flex:1;
+  min-width:0;
+  container:titlebar / inline-size;
+  font-size:calc(12px * var(--app-font-scale));
+}
+.topbar__center{flex:0 0 8px;}
+.topbar__right{display:flex;flex:none;align-items:center;gap:8px;}
+.topbar .appicon,.topbar .apptitle{flex:none;}
 .appicon{width:16px;height:16px;border-radius:4px;}
 .apptitle{font-size:13px;font-weight:800;opacity:.96;}
 .tbbtn,.winbtn{-webkit-app-region:no-drag;}
@@ -108,7 +115,8 @@ html[data-custom-theme="on"][data-custom-bg="on"] #sproutgAppRoot::before{
 .bridgeBadge{height:28px;font-size:11px;font-weight:900;padding:0 9px;border:1px solid var(--border);border-radius:999px;opacity:.9;cursor:pointer;-webkit-app-region:no-drag;display:inline-flex;align-items:center;gap:6px;white-space:nowrap;background:var(--btn);transition:background .16s ease,border-color .16s ease,box-shadow .16s ease,transform .12s ease,color .16s ease;}
 .bridgeBadge:hover{background:var(--control-hover);box-shadow:var(--control-glow);transform:translateY(-1px);}
 .bridgeBadge:active{transform:translateY(0) scale(.98);}
-.bridgeBadge__label{opacity:.78;}
+.bridgeBadge{min-width:0;}
+.bridgeBadge__label{opacity:.78;overflow:hidden;text-overflow:ellipsis;}
 .bridgeBadge__mark{min-width:14px;display:inline-flex;align-items:center;justify-content:center;font-weight:950;}
 .bridgeBadge__spinner{width:13px;height:13px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;animation:apiSpin .75s linear infinite;}
 .bridgeBadge[data-status="ready"]{opacity:1;color:#16a34a;border-color:rgba(34,197,94,.55);}
@@ -117,12 +125,43 @@ html[data-custom-theme="on"][data-custom-bg="on"] #sproutgAppRoot::before{
 .bridgeBadge[data-health="ok"]{color:var(--g-tx,#16a34a);border-color:var(--g-br,rgba(34,197,94,.55));background:color-mix(in srgb,var(--g-bg,rgba(34,197,94,.12)) 65%,var(--btn));}
 .bridgeBadge[data-health="warn"]{color:var(--y-tx,#d97706);border-color:var(--y-br,rgba(245,158,11,.55));background:color-mix(in srgb,var(--y-bg,rgba(245,158,11,.14)) 65%,var(--btn));}
 .bridgeBadge[data-health="bad"]{color:var(--r-tx,#dc2626);border-color:var(--r-br,rgba(239,68,68,.55));background:color-mix(in srgb,var(--r-bg,rgba(239,68,68,.14)) 72%,var(--btn));}
+/* Reserve space for all seven buttons. Only the title and connection label
+   adapt to the space left at the current WebView2 zoom and text scale. */
+@media (max-width:559px){
+  .topbar{padding-inline:8px;}
+  .topbar__left{gap:6px;}
+  .topbar__right,.winbtns{gap:4px;}
+  .tbbtnHome{margin-left:0;}
+  .tbbtnIcon,.winbtn{width:30px;padding:0;}
+  .bridgeBadge{gap:4px;padding-inline:6px;}
+}
+@media (max-width:360px){
+  .topbar{padding-inline:5px;}
+  .topbar__left{gap:4px;}
+  .topbar__center{flex-basis:4px;}
+  .topbar__right,.winbtns{gap:2px;}
+  .tbbtnIcon,.winbtn{width:24px;}
+}
+@container titlebar (max-width:calc(116px + 8em)){
+  .bridgeBadge__service{display:none;}
+}
+@container titlebar (max-width:calc(113px + 4em)){
+  .apptitle{display:none;}
+}
+@container titlebar (max-width:calc(56px + 4em)){
+  .bridgeBadge:not([data-status="login-required"]) .bridgeBadge__label,
+  .bridgeBadge[data-status="login-required"] .bridgeBadge__mark{display:none;}
+  .topbar .bridgeBadge{justify-content:center;min-width:30px;padding-inline:3px;font-size:min(12px,1em);}
+}
 .bridgeStatusPopup{
   position:fixed;
   top:44px;
-  left:88px;
+  left:clamp(8px,100vw - 318px,88px);
   z-index:12000;
-  width:310px;
+  width:min(310px,100vw - 16px);
+  max-height:calc(100vh - 52px);
+  overflow:auto;
+  overflow-wrap:anywhere;
   border:1px solid var(--line-strong,var(--border));
   border-radius:16px;
   padding:12px;
@@ -140,8 +179,8 @@ html[data-custom-theme="on"][data-custom-bg="on"] #sproutgAppRoot::before{
 .bridgeStatusPopup__grid span{color:var(--muted);}
 .bridgeStatusPopup__grid b{font-weight:900;color:var(--text);text-align:right;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .bridgeStatusPopup__message{margin-top:10px;padding:8px 9px;border-radius:12px;border:1px solid var(--line);background:var(--surface);font-size:11px;color:var(--text-soft,var(--muted));line-height:1.35;}
-.bridgeStatusPopup__actions{display:flex;gap:8px;margin-top:10px;}
-.bridgeStatusPopup__actions button{flex:1;height:30px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--text);font-weight:900;cursor:pointer;}
+.bridgeStatusPopup__actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;}
+.bridgeStatusPopup__actions button{flex:1 0 105px;min-height:30px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--text);font-weight:900;cursor:pointer;}
 .bridgeStatusPopup__actions button:hover{background:var(--surface-hover);}
 .bridgeStatusPopup[data-health="bad"]{border-color:var(--r-br);}
 .bridgeStatusPopup[data-health="warn"]{border-color:var(--y-br);}

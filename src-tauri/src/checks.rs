@@ -16,12 +16,43 @@ pub fn start(app: &AppHandle) {
 }
 pub fn ready(w: &WebviewWindow) {
     println!("Local document {} ready", w.label());
+    if w.label() != "main" {
+        let win = w.clone();
+        w.with_webview(move |webview| {
+            use ::windows::core::Interface;
+            use webview2_com::Microsoft::Web::WebView2::Win32::{
+                ICoreWebView2Controller2, COREWEBVIEW2_COLOR,
+            };
+            // SAFETY: the WebView2 controller is read on its owning UI thread.
+            let mut color = COREWEBVIEW2_COLOR::default();
+            let read = unsafe {
+                webview
+                    .controller()
+                    .cast::<ICoreWebView2Controller2>()
+                    .and_then(|controller| controller.DefaultBackgroundColor(&mut color))
+            };
+            println!("{} WebView2 background alpha: {}", win.label(), color.A);
+            if read.is_err() || color.A != 0 {
+                win.app_handle().exit(4);
+            }
+        })
+        .expect("read test WebView2 background");
+    }
     if let Err(e) = w.eval(include_str!("../frontend/check.js")) {
         eprintln!("{e}");
         w.app_handle().exit(1);
     }
 }
 pub fn completed(app: &AppHandle, label: &str, val: &V) {
+    if label == "main" {
+        if let Some(width) = val["testWidth"].as_u64() {
+            app.get_webview_window(label)
+                .unwrap()
+                .set_size(tauri::LogicalSize::new(width as f64, 713.))
+                .unwrap();
+            return;
+        }
+    }
     println!("Tested {label}: {val}");
     if val["ok"] != true {
         app.exit(3);

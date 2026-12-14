@@ -770,7 +770,7 @@
     badge.dataset.health = bridgeHealth(state);
     badge.innerHTML = '<span class="bridgeBadge__label">Статус:</span><span class="bridgeBadge__mark" aria-hidden="true"></span>';
     if(status === 'login-required'){
-      badge.querySelector('.bridgeBadge__label').textContent='Войти в Google';
+      badge.querySelector('.bridgeBadge__label').innerHTML='Войти<span class="bridgeBadge__service"> в Google</span>';
     }
     const mark = badge.querySelector('.bridgeBadge__mark');
     if (mark) {
@@ -799,6 +799,7 @@
       || details[status]
       || state?.message
       || 'Статус подключения к Google Таблице';
+    badge.setAttribute('aria-label', status === 'login-required' ? 'Войти в Google' : badge.title);
     renderBridgePopup(state);
   }
 

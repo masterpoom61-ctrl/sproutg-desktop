@@ -99,6 +99,9 @@ pub fn open(app: &AppHandle, label: &str) -> Res<()> {
     let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App(url.into()))
         .title(title)
         .decorations(false)
+        // Auxiliary cards draw their own translucent surface, corners and shadow.
+        .transparent(label != "main")
+        .shadow(label == "main")
         .visible(false)
         .focused(false)
         .disable_drag_drop_handler()

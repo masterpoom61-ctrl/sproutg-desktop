@@ -2,6 +2,40 @@
   const send = (payload)=>window.__TAURI_INTERNALS__.invoke("desktop",{operation:"self-check",args:[payload]});
   const wait=ms=>new Promise(r=>setTimeout(r,ms));
   const assert=(ok,key)=>{if(!ok)throw Error(key)};
+  async function checkTitlebar(api) {
+    const saved=await api.getBridgeState();
+    const controls=document.querySelectorAll('#bridgeBadge, #topbar button');
+    assert(controls.length===8,'title bar controls');
+    let checks=0;
+    for (const [width,zoom,fontScale] of [
+      [422,0.9,0.95], [420,1,1], [420,1.25,1.45], [420,1.6,1.45],
+      [540,1,1.45], [1200,1,1]
+    ]) {
+      await send({testWidth:width});
+      await api.setSetting({zoom,fontScale});
+      for(let i=0;i<50 && Math.abs(innerWidth-width/zoom)>2;i++)await wait(20);
+      assert(Math.abs(innerWidth-width/zoom)<=2,'test viewport '+innerWidth+' / '+width+' @ '+zoom);
+      for (const status of ['login-required','connecting','ready','missing-url','error']) {
+        window.__sproutgReceive('bridge-state',{status,ready:status==='ready'});
+        if(status==='login-required'){
+          const label=document.querySelector('#bridgeBadge .bridgeBadge__label');
+          assert(label.innerText.startsWith('Войти') && label.scrollWidth<=label.clientWidth+1,'login label '+innerWidth);
+          if(width===422)assert(label.innerText==='Войти в Google','full login at 90%');
+        }
+        let edge=0;
+        for(const button of controls){
+          const r=button.getBoundingClientRect();
+          const info=button.id+' '+status+' '+innerWidth+'px ['+r.left+','+r.right+']';
+          assert(r.left>=edge && r.right<=innerWidth && r.width>=24 && r.height>=24,info);
+          assert(button.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)),info+' hit');
+          edge=r.right;
+        }
+        checks++;
+      }
+    }
+    window.__sproutgReceive('bridge-state',saved);
+    return checks;
+  }
   try{
     await wait(350);
     assert(location.host==='tauri.localhost','not a local document');
@@ -15,10 +49,11 @@
       return send({ok:true,page:location.pathname});
     }
     const a=window.sproutg;
-    assert(document.getElementById('homeVersion').textContent==='v3.1.1','version');
+    assert(document.getElementById('homeVersion').textContent==='v3.1.2','version');
     assert(document.querySelectorAll('#pageSelector .sectionLink').length===3,'home');
     assert(document.querySelectorAll('#pageMcc .filtersGrid').length===0,'filters');
     assert(!document.querySelector('[onclick]'),'inline click handler');
+    const layouts=await checkTitlebar(a);
     for (const [page, id] of [['O1','pageO1'],['MCC','pageMcc'],['EXTRA','pageExtra']]) {
       document.querySelector('#pageSelector [data-app-value="'+page+'"]').click();
       assert(document.getElementById(id).classList.contains('active'),'open '+page);
@@ -47,6 +82,6 @@
     assert(q.pending===0 && q.confirmationRevision===1,'queue '+JSON.stringify(q));
     await a.setSetting({theme:'light-classic'});
     assert((await a.getSettings()).theme==='light-classic','theme');
-    await send({ok:true,bridge:st.bridgeVersion,confirmed:q.confirmationRevision});
+    await send({ok:true,layouts,bridge:st.bridgeVersion,confirmed:q.confirmationRevision});
   }catch(e){await send({ok:false,reason:String(e).slice(0,200)})}
 })();

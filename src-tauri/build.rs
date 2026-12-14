@@ -83,7 +83,11 @@ fn main() {
         fs::read("../assets/icon.png").unwrap(),
     );
     println!("cargo:rerun-if-env-changed=SPROUTG_TEST_INDEX");
-    for test_page in ["ui/testing/google.html", "ui/testing/service.html"] {
+    for test_page in [
+        "ui/testing/google.html",
+        "ui/testing/frame.html",
+        "ui/testing/service.html",
+    ] {
         if Path::new(test_page).is_file() {
             fs::remove_file(test_page).unwrap();
         }
@@ -95,7 +99,19 @@ fn main() {
             println!("cargo:rerun-if-changed={index}");
             publish(
                 Path::new("ui/testing/google.html"),
-                r#"<!doctype html><iframe src="./service.html"></iframe>"#,
+                r#"<!doctype html><iframe src="./frame.html"></iframe>"#,
+            );
+            // Reproduce HTML Service replacing the iframe after its initial load.
+            publish(
+                Path::new("ui/testing/frame.html"),
+                r#"<!doctype html><script>
+                    window.addEventListener('load',async()=>{
+                      const page = await (await fetch('./service.html')).text();
+                      document.open();
+                      document.write(page);
+                      document.close();
+                    },{once:true});
+                </script>"#,
             );
             let stub = fs::read_to_string("frontend/mock.js").unwrap();
             publish(

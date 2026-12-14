@@ -41,7 +41,7 @@
     return;
   }
   if(!childOrigin(location.origin))return;
-  window.addEventListener('message',e=>{
+  const receive = e=>{
     if(e.source===window.top && e.origin===topOrigin && e.data?.sgRelay===run){
       const command=e.data.command;
       if(command?.source==='sproutg-desktop' && command.bridgeNonce===run)
@@ -49,5 +49,11 @@
     } else if (e.source===window && e.origin===location.origin && e.data?.source==='sproutg-bridge') {
       window.top.postMessage({sgFrom:run,message:e.data},topOrigin);
     }
-  });
+  };
+  // HTML Service can replace the initial document with document.open().
+  // That removes window listeners, even though the same frame stays alive.
+  // Watch only the document root. Reusing the callback avoids duplicate calls.
+  const bind = () => window.addEventListener('message', receive);
+  bind();
+  new MutationObserver(bind).observe(document, {childList:true});
 })();

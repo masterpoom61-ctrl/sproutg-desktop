@@ -15,8 +15,12 @@
       await api.setSetting({zoom,fontScale});
       for(let i=0;i<50 && Math.abs(innerWidth-width/zoom)>2;i++)await wait(20);
       assert(Math.abs(innerWidth-width/zoom)<=2,'test viewport '+innerWidth+' / '+width+' @ '+zoom);
-      for (const status of ['login-required','connecting','ready','missing-url','error']) {
+      for (const status of ['login-required','connecting','ready','missing-url','error','timeout']) {
         window.__sproutgReceive('bridge-state',{status,ready:status==='ready'});
+        if(status==='timeout'){
+          const badge=document.getElementById('bridgeBadge');
+          assert(!badge.querySelector('.bridgeBadge__spinner') && badge.dataset.health==='bad','timeout indicator');
+        }
         if(status==='login-required'){
           const label=document.querySelector('#bridgeBadge .bridgeBadge__label');
           assert(label.innerText.startsWith('Войти') && label.scrollWidth<=label.clientWidth+1,'login label '+innerWidth);
@@ -49,7 +53,7 @@
       return send({ok:true,page:location.pathname});
     }
     const a=window.sproutg;
-    assert(document.getElementById('homeVersion').textContent==='v3.1.2','version');
+    assert(document.getElementById('homeVersion').textContent==='v3.1.3','version');
     assert(document.querySelectorAll('#pageSelector .sectionLink').length===3,'home');
     assert(document.querySelectorAll('#pageMcc .filtersGrid').length===0,'filters');
     assert(!document.querySelector('[onclick]'),'inline click handler');

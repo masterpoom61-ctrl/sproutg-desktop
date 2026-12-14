@@ -605,7 +605,7 @@
     const m = state?.metrics || {};
     const q = state?.writeQueue || {};
     if (!state?.ready) {
-      return ['error', 'disconnected', 'missing-url', 'login-required'].includes(status) ? 'bad' : 'warn';
+      return ['error', 'timeout', 'disconnected', 'missing-url', 'login-required'].includes(status) ? 'bad' : 'warn';
     }
     const pending = Number(m.pending || 0);
     const queued = Number(m.queued || 0);
@@ -750,7 +750,7 @@
       reconnecting: '',
       ready: '✓',
       'login-required': '!',
-      timeout: '',
+      timeout: '!',
       error: '!',
       disconnected: '×',
       'missing-url': 'URL'
@@ -761,7 +761,7 @@
       reconnecting: 'Переподключаемся к Google Таблице.',
       ready: 'Подключение к Google Таблице активно.',
       'login-required': 'Нужен вход в Google. Нажмите, чтобы открыть окно авторизации.',
-      timeout: 'Google Таблица отвечает медленно. Запрос будет повторён.',
+      timeout: 'Нет ответа от Apps Script. Откройте статус и нажмите «Переподключить».',
       error: 'Ошибка подключения к Google Таблице.',
       disconnected: 'Подключение отключено. Нажмите, чтобы переподключиться.',
       'missing-url': 'Не задан URL подключения к Google Таблице.'
@@ -771,10 +771,12 @@
     badge.innerHTML = '<span class="bridgeBadge__label">Статус:</span><span class="bridgeBadge__mark" aria-hidden="true"></span>';
     if(status === 'login-required'){
       badge.querySelector('.bridgeBadge__label').innerHTML='Войти<span class="bridgeBadge__service"> в Google</span>';
+    }else if(status === 'timeout' || status === 'error'){
+      badge.querySelector('.bridgeBadge__label').textContent='Нет связи';
     }
     const mark = badge.querySelector('.bridgeBadge__mark');
     if (mark) {
-      const busy = !state?.ready && (status === 'connecting' || status === 'reconnecting' || status === 'timeout');
+      const busy = !state?.ready && (status === 'connecting' || status === 'reconnecting');
       mark.classList.toggle('bridgeBadge__spinner', busy);
       if (busy) mark.textContent = '';
       else if (

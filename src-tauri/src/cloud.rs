@@ -15,6 +15,7 @@ use windows::core::PWSTR;
 struct Link {
     id: String,
     path: String,
+    phase: u64,
     status: String,
     version: String,
     message: String,
@@ -25,6 +26,24 @@ struct Link {
     last: u64,
     last_action: String,
     finished: u64,
+}
+impl Link {
+    fn transition(&mut self, id: &str, status: &str, message: &str) -> Option<u64> {
+        if self.id != id || self.status == status {
+            return None;
+        }
+        self.phase += 1;
+        self.status = status.into();
+        self.message = message.into();
+        self.pending.clear();
+        Some(self.phase)
+    }
+
+    fn expire(&mut self, id: &str, phase: u64) -> bool {
+        self.phase == phase && self.status == "connecting" && self.transition(
+            id, "timeout", "Apps Script не ответил за 30 секунд. Проверьте сеть и нажмите «Переподключить».",
+        ).is_some()
+    }
 }
 pub struct Cloud {
     inner: Mutex<Link>,
@@ -95,19 +114,26 @@ impl Cloud {
             "metrics":{"total":l.total,"success":l.ok,"failed":l.total-l.ok,"lastDurationMs":l.last,"lastFinishedAt":l.finished,
                 "avgDurationMs":l.elapsed/l.total.max(1),"lastAction":l.last_action,"pending":l.pending.len(),"queued":0}})
     }
-    pub fn transition(&self, app: &AppHandle, id: &str, status: &str, message: &str) {
-        {
-            let mut l = self.inner.lock().unwrap();
-            if l.id != id || (status == "timeout" && l.status != "connecting") {
-                return;
+    fn transition(&self, app: &AppHandle, id: &str, status: &str, message: &str) {
+        let Some(phase) = self.inner.lock().unwrap().transition(id, status, message) else {
+            return;
+        };
+        // Record navigations in WebView2 order. The sign-in page may remain open
+        // indefinitely. Returning to the deployment starts a fresh deadline.
+        let a = app.clone();
+        let id = id.to_owned();
+        let connecting = status == "connecting";
+        tauri::async_runtime::spawn(async move {
+            let d = a.state::<Desktop>();
+            d.broadcast(&a);
+            if connecting {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                let expired = d.cloud.inner.lock().unwrap().expire(&id, phase);
+                if expired {
+                    d.broadcast(&a);
+                }
             }
-            l.status = status.into();
-            l.message = message.into();
-            if status != "ready" {
-                l.pending.clear();
-            }
-        }
-        app.state::<Desktop>().broadcast(app);
+        });
     }
     fn receive(&self, app: &AppHandle, url: &str, raw: &str) {
         let Ok(url) = Url::parse(url) else { return };
@@ -177,10 +203,10 @@ impl Cloud {
         let path = endpoint.path().to_string();
         *self.inner.lock().unwrap() = Link {
             id: id.clone(),
-            status: "connecting".into(),
             path: path.clone(),
             ..Link::default()
         };
+        self.transition(app, &id, "connecting", "");
         let script = include_str!("../frontend/google.js")
             .replace("__GENERATION__", &json!(id).to_string())
             .replace("__DEPLOYMENT__", &json!(path).to_string())
@@ -209,25 +235,33 @@ impl Cloud {
                 if !allowed(url) {
                     return false;
                 }
-                if url.host_str() == Some("accounts.google.com") {
-                    let a = nav.clone();
-                    let id = nav_id.clone();
-                    tauri::async_runtime::spawn(async move {
-                        a.state::<Desktop>().cloud.transition(
-                            &a,
-                            &id,
-                            "login-required",
-                            "Войдите в Google через меню статуса.",
-                        );
-                    });
+                let d = nav.state::<Desktop>();
+                if right_source(url, &path, false) {
+                    d.cloud.transition(&nav, &nav_id, "connecting", "");
+                } else if url.host_str() != Some("script.google.com") {
+                    d.cloud.transition(
+                        &nav,
+                        &nav_id,
+                        "login-required",
+                        "Войдите в Google через меню статуса.",
+                    );
                 }
                 true
             })
             .build()
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| {
+                self.transition(
+                    app,
+                    &id,
+                    "error",
+                    "Не удалось открыть окно подключения Google.",
+                );
+                e.to_string()
+            })?;
         // The remote WebView has no Tauri permissions. The only inbound data
         // accepted by native code is a response to this deployment's challenge.
         let a = app.clone();
+        let attach_id = id.clone();
         win.with_webview(move |webview| {
             // SAFETY: WebView2 owns the COM callback and its arguments. Strings
             // allocated by WebView2 are taken exactly once on the UI thread.
@@ -260,19 +294,18 @@ impl Cloud {
             };
             if let Err(e) = attach() {
                 eprintln!("WebView2 connection: {e}");
+                a.state::<Desktop>().cloud.transition(
+                    &a,
+                    &attach_id,
+                    "error",
+                    "Не удалось подключить обработчик ответов Google.",
+                );
             }
         })
-        .map_err(|e| e.to_string())?;
-        let a = app.clone();
-        tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(Duration::from_secs(30)).await;
-            a.state::<Desktop>().cloud.transition(
-                &a,
-                &id,
-                "timeout",
-                "Проверьте подключение и вход в Google.",
-            );
-        });
+        .map_err(|e| {
+            self.transition(app, &id, "error", "Не удалось подключиться к WebView2.");
+            e.to_string()
+        })?;
         d.broadcast(app);
         Ok(())
     }
@@ -363,3 +396,27 @@ impl Cloud {
     }
 }
 use crate::core_call;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn login_does_not_consume_the_connection_timeout() {
+        let mut link = Link {
+            id: "current".into(),
+            ..Default::default()
+        };
+        let first = link.transition("current", "connecting", "").unwrap();
+        link.transition("current", "login-required", "");
+        assert!(!link.expire("current", first));
+        let after_login = link.transition("current", "connecting", "").unwrap();
+        assert!(!link.expire("current", first));
+        assert!(!link.expire("stale", after_login));
+        assert!(link.expire("current", after_login));
+        assert_eq!(link.status, "timeout");
+        let retry = link.transition("current", "connecting", "").unwrap();
+        link.status = "ready".into();
+        assert!(!link.expire("current", retry));
+    }
+}

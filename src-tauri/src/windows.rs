@@ -1,4 +1,4 @@
-use crate::{now, s, Desktop, Res, V};
+use crate::{now, placement, s, Desktop, Res, V};
 use serde_json::json;
 use std::{sync::atomic::Ordering, time::Duration};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
@@ -59,10 +59,10 @@ pub fn open(app: &AppHandle, label: &str) -> Res<()> {
         "company" => (
             "src/company/index.html",
             "Компании SproutG",
-            535.,
-            720.,
-            410.,
-            490.,
+            420.,
+            334.,
+            340.,
+            280.,
         ),
         "url" => (
             "src/settings/url.html",
@@ -74,27 +74,9 @@ pub fn open(app: &AppHandle, label: &str) -> Res<()> {
         ),
         _ => return Err("Нет такого окна".into()),
     };
-    let (dir, settings, bounds) = {
+    let (dir, settings) = {
         let p = d.profile.lock().unwrap();
-        (
-            p.dir.join("local-webview"),
-            p.settings(),
-            p.data["window"]["bounds"].clone(),
-        )
-    };
-    let (w, h) = if label == "main" {
-        (
-            bounds["width"]
-                .as_f64()
-                .unwrap_or(width)
-                .clamp(min_width, 2400.),
-            bounds["height"]
-                .as_f64()
-                .unwrap_or(height)
-                .clamp(min_height, 1500.),
-        )
-    } else {
-        (width, height)
+        (p.dir.join("local-webview"), p.settings())
     };
     let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App(url.into()))
         .title(title)
@@ -106,7 +88,7 @@ pub fn open(app: &AppHandle, label: &str) -> Res<()> {
         .focused(false)
         .disable_drag_drop_handler()
         .resizable(label != "url")
-        .inner_size(w, h)
+        .inner_size(width, height)
         .min_inner_size(min_width, min_height)
         .center()
         .data_directory(dir)
@@ -117,6 +99,7 @@ pub fn open(app: &AppHandle, label: &str) -> Res<()> {
         })
         .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny);
     let window = builder.build().map_err(|e| e.to_string())?;
+    let _ = placement::restore(&window, (width, height), (min_width, min_height));
     if label == "main" {
         let _ = window.set_zoom(settings["zoom"].as_f64().unwrap_or(1.));
     }
@@ -132,18 +115,14 @@ pub fn open(app: &AppHandle, label: &str) -> Res<()> {
     Ok(())
 }
 pub fn remember(app: &AppHandle) {
-    let Some(w) = app.get_webview_window("main") else {
-        return;
-    };
-    if w.is_minimized().unwrap_or(true) || w.is_maximized().unwrap_or(true) {
-        return;
+    placement::save_all(app);
+}
+pub fn show_login(win: &WebviewWindow) {
+    if !win.is_visible().unwrap_or(true) {
+        let _ = placement::restore(win, (640., 790.), (320., 300.));
     }
-    if let (Ok(size), Ok(scale)) = (w.inner_size(), w.scale_factor()) {
-        let logical = size.to_logical::<f64>(scale);
-        let _ = app.state::<Desktop>().profile.lock().unwrap().change(|v| {
-            v["window"]["bounds"] = json!({"width":logical.width,"height":logical.height});
-        });
-    }
+    let _ = win.set_skip_taskbar(false);
+    show(win);
 }
 pub fn apply(app: &AppHandle, partial: &V) -> Res<V> {
     let settings = app
@@ -268,6 +247,11 @@ pub fn on_close(w: &tauri::Window, event: &tauri::WindowEvent) {
         return;
     };
     let app = w.app_handle().clone();
+    if w.label() != "main" && w.label() != "company" {
+        if let Some(window) = app.get_webview_window(w.label()) {
+            placement::save(&window);
+        }
+    }
     match w.label() {
         "main" => {
             api.prevent_close();
@@ -296,7 +280,13 @@ pub fn control(w: &WebviewWindow, action: &V) -> Res<()> {
                 w.maximize()
             }
         }
-        "fullscreen" => w.set_fullscreen(!w.is_fullscreen().unwrap_or(false)),
+        "fullscreen" => {
+            let enter = !w.is_fullscreen().unwrap_or(false);
+            if enter {
+                placement::save(w);
+            }
+            w.set_fullscreen(enter)
+        }
         "close" => {
             tauri::async_runtime::spawn(quit(app));
             Ok(())

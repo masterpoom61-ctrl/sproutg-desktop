@@ -168,7 +168,7 @@ initialDesktopSettings.then(s=>{
   applyDesktopSettings(s || { theme: 'dark-classic' });
 });
 
-  const APP_VERSION = '3.1.3';
+  const APP_VERSION = '3.1.4';
   document.getElementById('homeVersion').textContent = 'v' + APP_VERSION;
   const PAGE_KEY = 'FarmA.page';
   const HOME_RETURN_KEY = 'FarmA.homeReturnPage';
@@ -195,7 +195,7 @@ initialDesktopSettings.then(s=>{
   let activeWorkState = null;
 
   const _saveState = new Map();
-  let totpInterval = null;
+  let stopO1Clock = null;
   const EXTRA_WORK_TYPES = {
     drafts: { title: 'Черновики MCC', workType: 'Черновики MCC', unit: 'черновик', points: 10, valueId: 'extraDraftsValue' },
     okto: { title: 'Профили Okto', workType: 'Профиль Okto', unit: 'профиль', points: 10, valueId: 'extraOktoValue' },
@@ -1491,7 +1491,7 @@ initialDesktopSettings.then(s=>{
       else replay();
     }
   }
-  let mccTotpInterval = null;
+  let stopMccClock = null;
   const mccProfileTabs = [];
   const mccProfileTabMap = new Map();
   const mccProfileCache = new Map();
@@ -4777,11 +4777,33 @@ initialDesktopSettings.then(s=>{
     return { code, remain };
   }
 
+  // No one-second refresh while a field is off screen or its page is hidden.
+  function runVisibleClock(element, update){
+    let inView = false;
+    let timer = null;
+    const sync = ()=>{
+      clearInterval(timer);
+      timer = null;
+      if(!inView || document.hidden || !element.isConnected) return;
+      update();
+      timer = setInterval(update, 1000);
+    };
+    const observer = new IntersectionObserver(([entry])=>{
+      inView = entry.isIntersecting;
+      sync();
+    });
+    observer.observe(element);
+    document.addEventListener('visibilitychange', sync);
+    return ()=>{
+      observer.disconnect();
+      document.removeEventListener('visibilitychange', sync);
+      clearInterval(timer);
+    };
+  }
+
   function stopTotp(){
-    if(totpInterval){
-      clearInterval(totpInterval);
-      totpInterval = null;
-    }
+    stopO1Clock?.();
+    stopO1Clock = null;
   }
 
   function applyTotpColor(btn, remain){
@@ -4859,8 +4881,7 @@ initialDesktopSettings.then(s=>{
       }
     };
 
-    update();
-    totpInterval = setInterval(update, 1000);
+    stopO1Clock = runVisibleClock(codeBtn, update);
   }
 
   // ---------- AP row (end of Account group) ----------
@@ -6459,7 +6480,7 @@ initialDesktopSettings.then(s=>{
       pill.textContent = mccProfile.profileName || '—';
     }
 
-    updateMccNav();
+    updateMccNav(true);
     requestAnimationFrame(adjustMainTop);
   }
 
@@ -6482,7 +6503,7 @@ initialDesktopSettings.then(s=>{
     renderMccProfile({ preserveScrollSnapshot: scrollSnap });
   }
 
-  function updateMccNav(){
+  function updateMccNav(rebuildTabs = false){
     const count = mccProfile?.rows?.length || 0;
     const idx = mccProfile?.rows?.findIndex(r=>r.accountName === mccActiveAccount) ?? -1;
     const navAccount = document.getElementById('mccNavAccount');
@@ -6503,7 +6524,13 @@ initialDesktopSettings.then(s=>{
     btnPrev.disabled = !(count && idx > 0);
     btnNext.disabled = !(count && idx >= 0 && idx < count - 1);
 
-    renderMccTabs();
+    if(rebuildTabs){
+      renderMccTabs();
+    }else{
+      const bar = document.getElementById('mccAccountTabs');
+      bar.querySelector('.tabPill.active')?.classList.remove('active');
+      bar.children[idx]?.classList.add('active');
+    }
     rememberMccActiveAccount();
   }
 
@@ -6549,10 +6576,8 @@ initialDesktopSettings.then(s=>{
     requestAnimationFrame(()=>{ if(bar) bar.scrollLeft = prevScrollLeft; });
   }
 
-  function mccGetHeaderOffset(){
-    const raw = getComputedStyle(document.documentElement).getPropertyValue('--app-header-h') || '0';
-    const val = parseFloat(raw);
-    return Number.isFinite(val) ? val : 0;
+  function mccAnchorTop(){
+    return document.getElementById('fixedHeaderMcc').getBoundingClientRect().bottom + 10;
   }
 
   function mccGetAccountIndex(el){
@@ -6568,9 +6593,8 @@ initialDesktopSettings.then(s=>{
     if(!pill) return;
     const barRect = bar.getBoundingClientRect();
     const pillRect = pill.getBoundingClientRect();
-    if(pillRect.left < barRect.left || pillRect.right > barRect.right){
-      pill.scrollIntoView({ behavior:scrollBehavior_(), inline:'nearest', block:'nearest' });
-    }
+    const delta = Math.min(0, pillRect.left - barRect.left) || Math.max(0, pillRect.right - barRect.right);
+    if(Math.abs(delta) > 1) bar.scrollBy({left:delta, behavior:scrollBehavior_()});
   }
 
   function mccSetActiveAccountByScroll(idx){
@@ -6586,7 +6610,8 @@ initialDesktopSettings.then(s=>{
   function mccUpdateActiveAccountFromScroll(){
     const container = document.getElementById('mainScrollMcc');
     if(!container || !mccProfile?.rows?.length) return;
-    const headerOffset = mccGetHeaderOffset();
+    if(activePage !== 'MCC' || mccSectionScrollTimer !== null) return;
+    const anchor = mccAnchorTop();
     const containerRect = container.getBoundingClientRect();
     const candidates = mccAccountVisible.size
       ? Array.from(mccAccountVisible.values())
@@ -6597,8 +6622,8 @@ initialDesktopSettings.then(s=>{
       const idx = mccGetAccountIndex(card);
       if(!Number.isFinite(idx)) continue;
       const rect = card.getBoundingClientRect();
-      if(rect.bottom < containerRect.top + headerOffset || rect.top > containerRect.bottom) continue;
-      const dist = Math.abs(rect.top - (containerRect.top + headerOffset));
+      if(rect.bottom <= anchor || rect.top >= containerRect.bottom) continue;
+      const dist = Math.max(0, rect.top - anchor);
       if(dist < closestDist){
         closestDist = dist;
         closestIdx = idx;
@@ -6623,6 +6648,8 @@ initialDesktopSettings.then(s=>{
       mccAccountResizeHandler = null;
     }
 
+    if(mccAccountScrollRaf) cancelAnimationFrame(mccAccountScrollRaf);
+    mccAccountScrollRaf = null;
     mccAccountVisible = new Map();
     const cards = Array.from(document.querySelectorAll('[id^="mcc-account-"], [id^="mcc-verification-"], [id^="mcc-rechek-"]'));
     if(!cards.length) return;
@@ -6636,7 +6663,6 @@ initialDesktopSettings.then(s=>{
     };
 
     if('IntersectionObserver' in window){
-      const rootMargin = `-${mccGetHeaderOffset()}px 0px -60% 0px`;
       mccAccountObserver = new IntersectionObserver((entries)=>{
         entries.forEach((entry)=>{
           const idx = mccGetAccountIndex(entry.target);
@@ -6645,7 +6671,7 @@ initialDesktopSettings.then(s=>{
           else mccAccountVisible.delete(entry.target.id);
         });
         scheduleUpdate();
-      }, { root: container, threshold:[0, 0.1, 0.5, 1], rootMargin });
+      }, { root:container, threshold:0 });
       cards.forEach(card=>mccAccountObserver.observe(card));
     } else {
       cards.forEach((card)=>{
@@ -6703,8 +6729,6 @@ initialDesktopSettings.then(s=>{
   function mccScrollToAccountSection(idx){
     const row = mccProfile?.rows?.[idx];
     if(!row) return;
-    mccActiveAccount = row.accountName || '';
-    updateMccNav();
     mccScrollToSection(`mcc-account-${idx}`);
   }
 
@@ -7835,10 +7859,8 @@ initialDesktopSettings.then(s=>{
   }
 
   function stopMccTotp(){
-    if(mccTotpInterval){
-      clearInterval(mccTotpInterval);
-      mccTotpInterval = null;
-    }
+    stopMccClock?.();
+    stopMccClock = null;
   }
 
   function renderMccTotpRow(fieldsWrap, secret){
@@ -7902,8 +7924,7 @@ initialDesktopSettings.then(s=>{
       }
     };
 
-    update();
-    mccTotpInterval = setInterval(update, 1000);
+    stopMccClock = runVisibleClock(codeBtn, update);
   }
 
   function updateMccVerificationPairColors(rowObj){
@@ -8781,64 +8802,45 @@ initialDesktopSettings.then(s=>{
     });
   }
 
-  function getMccStickyOffset_(){
-    const root = document.documentElement;
-    const appHeaderH = parseFloat(getComputedStyle(root).getPropertyValue('--app-header-h')) || 0;
-    return appHeaderH + 10;
+  function cancelMccJump(){
+    ++mccSectionScrollSeq;
+    clearTimeout(mccSectionScrollTimer);
+    mccSectionScrollTimer = null;
+    sproutgProgrammaticScrollUntil = 0;
   }
 
-  function getScrollTopForTarget_(scroller, target, offset){
-    const scrollerRect = scroller.getBoundingClientRect();
-    const targetRect = target.getBoundingClientRect();
-    return Math.max(0, scroller.scrollTop + (targetRect.top - scrollerRect.top) - (offset || 0));
-  }
-
-  function isMccTargetAligned_(scroller, target, offset){
-    const scrollerRect = scroller.getBoundingClientRect();
-    const targetRect = target.getBoundingClientRect();
-    const diff = targetRect.top - scrollerRect.top - (offset || 0);
-    return Math.abs(diff) <= 6;
-  }
-
-  function mccScrollToSection(id, opts = {}){
-    const scroller = getMccScroller_() || document.getElementById('mainScrollMcc');
+  function mccScrollToSection(id){
+    const scroller = getMccScroller_();
     const target = document.getElementById(id);
     if(!scroller || !target) return;
 
-    const seq = ++mccSectionScrollSeq;
-    clearTimeout(mccSectionScrollTimer);
-    sproutgProgrammaticScrollUntil = Date.now() + 1000;
+    cancelMccJump();
+    ++sproutgScrollRestoreSeq;
+    const seq = mccSectionScrollSeq;
+    const idx = mccGetAccountIndex(target);
+    if(idx !== null) mccSetActiveAccountByScroll(idx);
+    sproutgProgrammaticScrollUntil = Date.now() + 850;
 
-    const behavior = opts.behavior || scrollBehavior_();
-
-    function doMeasureAndScroll(pass, scrollBehavior){
+    const delta = () => target.getBoundingClientRect().top - mccAnchorTop();
+    const align = () => {
       if(seq !== mccSectionScrollSeq) return;
-      if(!document.body.contains(target)) return;
+      mccSectionScrollTimer = null;
+      sproutgProgrammaticScrollUntil = 0;
+      if(activePage !== 'MCC' || !target.isConnected) return;
+      const gap = delta();
+      if(Math.abs(gap) > 1) scroller.scrollBy({top:gap, behavior:'instant'});
+      if(idx !== null) mccSetActiveAccountByScroll(idx);
+      else mccUpdateActiveAccountFromScroll();
+    };
 
-      sproutgProgrammaticScrollUntil = Date.now() + 700;
-      const offset = getMccStickyOffset_();
-      const top = getScrollTopForTarget_(scroller, target, offset);
-      scroller.scrollTo({ top, behavior: scrollBehavior || 'auto' });
-
-      if(pass === 0){
-        target.classList.add('sgSavePulse');
-        setTimeout(()=>target.classList.remove('sgSavePulse'), 650);
-      }
-    }
-
-    requestAnimationFrame(()=>{
-      requestAnimationFrame(()=>{
-        if(seq !== mccSectionScrollSeq) return;
-        doMeasureAndScroll(0, behavior);
-        // Only correct a real layout shift after smooth scrolling has settled.
-        mccSectionScrollTimer = setTimeout(()=>{
-          if(seq !== mccSectionScrollSeq || activePage !== 'MCC' || !document.body.contains(target)) return;
-          if(!isMccTargetAligned_(scroller, target, getMccStickyOffset_())){
-            doMeasureAndScroll(1, 'instant');
-          }
-        }, behavior === 'smooth' ? 600 : 80);
-      });
-    });
+    // A long smooth scroll can still be moving when a correction arrives.
+    // Skip intermediate accounts (including their session writes) on distant jumps.
+    const distance = delta();
+    const behavior = Math.abs(distance) > scroller.clientHeight * 1.5 ? 'instant' : scrollBehavior_();
+    mccSectionScrollTimer = setTimeout(align, behavior === 'smooth' ? 700 : 100);
+    scroller.scrollBy({top:distance, behavior});
+    target.classList.add('sgSavePulse');
+    setTimeout(()=>target.classList.remove('sgSavePulse'), 650);
   }
 
   function mccWrapFieldLabel(col, fieldEl){
@@ -8908,8 +8910,7 @@ initialDesktopSettings.then(s=>{
         e.preventDefault();
         const localScroller = getMccScroller_() || document.getElementById('mainScrollMcc');
         if(!localScroller) return;
-        ++mccSectionScrollSeq;
-        clearTimeout(mccSectionScrollTimer);
+        cancelMccJump();
         sproutgProgrammaticScrollUntil = Date.now() + 800;
         localScroller.scrollTo({ top:0, behavior:scrollBehavior_() });
       });
@@ -8930,13 +8931,8 @@ initialDesktopSettings.then(s=>{
     }
     if(scroller.dataset.boundMccScroll !== '1'){
       scroller.dataset.boundMccScroll = '1';
-      const cancelCorrection = ()=>{
-        ++mccSectionScrollSeq;
-        clearTimeout(mccSectionScrollTimer);
-        sproutgProgrammaticScrollUntil = 0;
-      };
       for(const type of ['wheel','pointerdown','keydown']){
-        scroller.addEventListener(type, cancelCorrection, { capture:true, passive:true });
+        scroller.addEventListener(type, cancelMccJump, { capture:true, passive:true });
       }
       scroller.addEventListener('scroll', updateMccTopButton);
     }

@@ -793,9 +793,9 @@ body{
       transition:transform var(--sg-normal) var(--sg-ease),box-shadow var(--sg-normal) var(--sg-ease),border-color var(--sg-normal) var(--sg-ease),background-color var(--sg-normal) var(--sg-ease);
     }
     .card,.panel{content-visibility:auto;contain-intrinsic-size:220px;}
-    /* MCC секции большие и используются как scroll anchors.
-       Для них нельзя применять approximate layout через content-visibility:auto,
-       иначе кнопки В/Р могут не попадать в нужное место с первого клика. */
+    /* Панели над MCC входят в координаты всех карточек. При прокрутке
+       замена их реальной высоты на 220px сдвигает и аккаунт, и верификацию. */
+    #mainScrollMcc > .wrap > .panel,
     #mccOut .card,
     #mccOut .sg-card,
     #mccOut .group-card,
@@ -815,7 +815,7 @@ body{
     @keyframes sgShimmer{to{transform:translateX(100%);}}
     @media (prefers-reduced-motion: no-preference){
       html[data-graphics="lite"] .o1LoadingSpinner,
-      html[data-graphics="lite"].api-working .apiSpinner{animation:apiSpin .75s linear infinite!important;}
+      html[data-graphics="lite"].api-busy.api-working .apiSpinner{animation:apiSpin .75s linear infinite!important;}
     }
 
     .namePill{
@@ -1936,12 +1936,15 @@ body{
   font-size:12px;
   font-weight:900;
   opacity:0;
+  visibility:hidden;
   transform:translate(-50%, 12px);
   pointer-events:none;
-  transition:opacity .18s ease, transform .18s ease;
+  transition:opacity .18s ease, transform .18s ease, visibility 0s linear .18s;
 }
 html[data-write-barrier="1"] body{pointer-events:none;cursor:wait;}
-.api-busy .apiLoading{opacity:1;transform:translate(-50%, 0);}
+.api-busy .apiLoading{visibility:visible;opacity:1;transform:translate(-50%, 0);transition-delay:0s;}
+/* Opacity alone leaves the WebView2 compositor drawing frames at idle. */
+.api-busy .apiSpinner{animation:apiSpin .75s linear infinite;}
 .apiSpinner{
   width:16px;
   height:16px;
@@ -1951,7 +1954,6 @@ html[data-write-barrier="1"] body{pointer-events:none;cursor:wait;}
   -webkit-mask:radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
   mask:radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
   opacity:.82;
-  animation:apiSpin .75s linear infinite;
 }
 .apiSavedIcon{display:none;font-size:16px;font-weight:1000;line-height:1;color:var(--g-tx);}
 .apiCount{font-size:11px;font-weight:1000;line-height:1;color:currentColor;}

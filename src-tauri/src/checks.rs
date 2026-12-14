@@ -5,7 +5,7 @@ static OK: AtomicUsize = AtomicUsize::new(0);
 pub fn start(app: &AppHandle) {
     let a = app.clone();
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(Duration::from_secs(31)).await;
+        tokio::time::sleep(Duration::from_secs(45)).await;
         eprintln!(
             "UI test timeout {:?} {:?}",
             a.webview_windows().keys(),
@@ -44,6 +44,32 @@ pub fn ready(w: &WebviewWindow) {
     }
 }
 pub fn completed(app: &AppHandle, label: &str, val: &V) {
+    if val["testPlacement"] == true {
+        let w = app.get_webview_window(label).unwrap();
+        let area = *w.current_monitor().unwrap().unwrap().work_area();
+        let frame = w.outer_size().unwrap();
+        let pos = tauri::PhysicalPosition::new(
+            area.position.x + area.size.width.saturating_sub(frame.width).min(29) as i32,
+            area.position.y + area.size.height.saturating_sub(frame.height).min(23) as i32,
+        );
+        w.set_position(pos).unwrap();
+        if label == "company" {
+            w.set_size(tauri::LogicalSize::new(340., 280.)).unwrap();
+        }
+        let original = (w.outer_position().unwrap(), w.inner_size().unwrap());
+        placement::save(&w);
+        w.set_position(area.position).unwrap();
+        if label == "company" {
+            w.set_size(tauri::LogicalSize::new(560., 550.)).unwrap();
+        }
+        placement::restore(&w, (600., 480.), (300., 240.)).unwrap();
+        let actual = (w.outer_position().unwrap(), w.inner_size().unwrap());
+        if original != actual || original.0 != pos {
+            eprintln!("Placement {label}: {original:?} -> {actual:?}");
+            app.exit(5);
+        }
+        return;
+    }
     if label == "main" {
         if let Some(width) = val["testWidth"].as_u64() {
             app.get_webview_window(label)

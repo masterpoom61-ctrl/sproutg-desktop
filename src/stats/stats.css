@@ -785,7 +785,7 @@ canvas{ display:block; width:100%; }
 .leagueMonthRow[data-league="diamond"]{--league-accent:var(--league-diamond);}
 .leagueMonthRow[data-league="legendary"]{
   --league-accent:var(--league-legendary);
-  animation:legendaryPulse 2.4s ease-in-out infinite;
+  animation:legendaryPulse 2.4s ease-in-out;
   background:
     radial-gradient(circle at 88% 4%, color-mix(in srgb, var(--league-legendary-gold) 30%, transparent), transparent 36%),
     radial-gradient(circle at 12% 90%, color-mix(in srgb, var(--league-legendary-diamond) 20%, transparent), transparent 34%),

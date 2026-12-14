@@ -11,6 +11,11 @@ window.google={script:{get run(){
           return result;
         });
         ok({ok:true,data:{results}});
+      }else if(action==='mcc.profile' && p.profileName==='Layout 30'){
+        const rows=Array.from({length:30},(_,i)=>({
+          row:i+12,accountName:String(i+1).padStart(2,'0'),values:{N:i%2?'+' : '?'}
+        }));
+        ok({ok:true,data:{profileName:p.profileName,profileRow:{row:11,values:{}},rows}});
       }else if(action==='sheets.writeStatus'){
         const results=p.items.map(x=>cells.get(x.writeId));
         ok({ok:true,data:{complete:results.every(Boolean),results}});

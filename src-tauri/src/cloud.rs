@@ -170,6 +170,7 @@ impl Cloud {
         d.broadcast(app);
         if let Some(w) = app.get_webview_window("google") {
             let _ = w.eval("window.__sgAck?.()");
+            crate::placement::save(&w);
             let _ = w.hide();
             let _ = w.set_skip_taskbar(true);
         }
@@ -221,9 +222,9 @@ impl Cloud {
         let win = WebviewWindowBuilder::new(app, "google", target)
             .title("Вход в Google · SproutG")
             .inner_size(640., 790.)
-            .visible(visible)
-            .focused(visible)
-            .skip_taskbar(!visible)
+            .visible(false)
+            .focused(false)
+            .skip_taskbar(true)
             .data_directory(dir)
             .center()
             .initialization_script_for_all_frames(script)
@@ -306,6 +307,9 @@ impl Cloud {
             self.transition(app, &id, "error", "Не удалось подключиться к WebView2.");
             e.to_string()
         })?;
+        if visible && self.status()["ready"] != true {
+            crate::windows::show_login(&win);
+        }
         d.broadcast(app);
         Ok(())
     }

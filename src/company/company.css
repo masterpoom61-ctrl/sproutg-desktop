@@ -238,7 +238,7 @@ body.sgClosing .card{animation:windowOut .38s ease-in both;pointer-events:none;}
   -webkit-app-region:no-drag;
 }
 .formGrid::-webkit-scrollbar{display:none;}
-.field{display:grid;grid-template-columns:116px minmax(0,1fr);gap:8px;align-items:center;}
+.field{display:grid;grid-template-columns:min(116px,34%) minmax(0,1fr);gap:8px;align-items:center;}
 .label{
   color:var(--muted);
   font-size:12px;
@@ -296,6 +296,15 @@ body.sgClosing .card{animation:windowOut .38s ease-in both;pointer-events:none;}
   -webkit-app-region:no-drag;
 }
 .err:empty{display:none;}
+.dragbar,.header,.footer,.err{flex:none;}
+.err{max-height:20vh;overflow:auto;overflow-wrap:anywhere;}
+@media(max-height:329px){
+  .formGrid{gap:4px;}
+  .input{height:clamp(25px,calc((100vh - 130px) / 6),30px);}
+  .header{margin-bottom:5px;line-height:1.15;}
+  .footer{margin-top:6px;}
+  .btn{height:30px;}
+}
 
 html[data-custom-theme="on"] :where(.companyCard,.title,.subtitle,.label,.input,.btn,.err){
   color:var(--text);

@@ -40,6 +40,44 @@
     window.__sproutgReceive('bridge-state',saved);
     return checks;
   }
+  async function checkMccNavigation(api) {
+    await send({testWidth:420});
+    await api.setSetting({zoom:0.9,fontScale:0.95,graphicsMode:'ultra',theme:'aurora'});
+    document.querySelector('#pageSelector [data-app-value="MCC"]').click();
+    document.getElementById('mccProfileInput').value='Layout 30';
+    document.querySelector('[data-app-action="mccSearch"]').click();
+    for(let i=0;i<80 && !document.getElementById('mcc-verification-29');i++)await wait(60);
+    assert(document.getElementById('mcc-verification-29'),'MCC layout fixture '+document.getElementById('mccErr').innerText);
+    const tabs='#mccAccountTabs .tabPill';
+    const results=[];
+    async function jump(selector,target,name) {
+      document.querySelector(selector).click();
+      await wait(950);
+      const gap=document.getElementById(target).getBoundingClientRect().top-document.getElementById('fixedHeaderMcc').getBoundingClientRect().bottom;
+      const active=document.getElementById('mccNavAccount').textContent;
+      const tab=document.querySelector(tabs+'.active')?.textContent;
+      results.push({target,gap:Math.round(gap),active,tab,name});
+    }
+    await jump(tabs+'[data-idx="2"]','mcc-account-2','03');
+    await jump('#mcc-account-2 .mccCardHeader button','mcc-verification-2','03');
+    await jump(tabs+'[data-idx="2"]','mcc-account-2','03');
+    await jump('#mccNext','mcc-account-3','04');
+    await jump('#mcc-account-3 .mccCardHeader button','mcc-verification-3','04');
+    await jump('#mcc-verification-3 .mccVerificationTitleActions button:last-child','mcc-account-3','04');
+    // Replace an in-progress jump and verify the far end of the horizontal tab bar.
+    document.getElementById('mccNext').click();
+    await wait(60);
+    await jump(tabs+'[data-idx="29"]','mcc-account-29','30');
+    await jump('#mcc-account-29 .mccCardHeader button','mcc-verification-29','30');
+    await api.setSetting({zoom:1.25,fontScale:1.15,graphicsMode:'lite'});
+    await wait(250);
+    await jump(tabs+'[data-idx="2"]','mcc-account-2','03');
+    await jump('#mcc-account-2 .mccCardHeader button','mcc-verification-2','03');
+    assert(results.every(x=>Math.abs(x.gap-10)<=2 && x.active===x.name && x.tab===x.name),'MCC '+JSON.stringify(results.map(x=>[x.name,x.gap,x.active,x.tab])));
+    document.getElementById('btnHome').click();
+    await api.setSetting({zoom:0.9,fontScale:0.95,graphicsMode:'ultra'});
+    return results.map(x=>x.gap);
+  }
   try{
     await wait(350);
     assert(location.host==='tauri.localhost','not a local document');
@@ -50,10 +88,21 @@
       assert((await api.getSettings()).theme,'settings');
       assert(document.body.innerText.trim().length>4,'empty page');
       if(window.sproutgStats)assert((await api.getPoints()).days,'points');
-      return send({ok:true,page:location.pathname});
+      if(window.sproutgCompany)assert(Math.abs(innerHeight-334)<=1,'default height '+innerHeight);
+      await send({testPlacement:true});
+      if(window.sproutgCompany){
+        await wait(250);
+        const grid=document.getElementById('companyFormGrid');
+        const submit=document.getElementById('companySubmitBtn').getBoundingClientRect();
+        assert(Math.abs(innerWidth-340)<=1 && Math.abs(innerHeight-280)<=1,'compact size '+innerWidth+'x'+innerHeight);
+        assert(grid.querySelectorAll('input').length===6,'company fields');
+        assert(grid.scrollHeight<=grid.clientHeight+1,'company overflow '+grid.scrollHeight+'/'+grid.clientHeight);
+        assert(submit.bottom<=innerHeight && submit.top>=grid.getBoundingClientRect().bottom,'company footer');
+      }
+      return send({ok:true,page:location.pathname,placement:true});
     }
     const a=window.sproutg;
-    assert(document.getElementById('homeVersion').textContent==='v3.1.3','version');
+    assert(document.getElementById('homeVersion').textContent==='v3.1.4','version');
     assert(document.querySelectorAll('#pageSelector .sectionLink').length===3,'home');
     assert(document.querySelectorAll('#pageMcc .filtersGrid').length===0,'filters');
     assert(!document.querySelector('[onclick]'),'inline click handler');
@@ -86,6 +135,16 @@
     assert(q.pending===0 && q.confirmationRevision===1,'queue '+JSON.stringify(q));
     await a.setSetting({theme:'light-classic'});
     assert((await a.getSettings()).theme==='light-classic','theme');
-    await send({ok:true,layouts,bridge:st.bridgeVersion,confirmed:q.confirmationRevision});
+    await send({testPlacement:true});
+    const gaps=await checkMccNavigation(a);
+    await wait(450);
+    const spinner=document.querySelector('.apiSpinner');
+    assert(!document.documentElement.classList.contains('api-busy'),'unexpected busy');
+    assert(!spinner.getAnimations().length,'hidden spinner running');
+    document.documentElement.classList.add('api-busy','api-working');
+    assert(getComputedStyle(spinner).animationName==='apiSpin','spinner while busy');
+    document.documentElement.classList.remove('api-busy','api-working');
+    assert(!spinner.getAnimations().length,'spinner after completed request');
+    await send({ok:true,layouts,gaps,bridge:st.bridgeVersion,confirmed:q.confirmationRevision});
   }catch(e){await send({ok:false,reason:String(e).slice(0,200)})}
 })();

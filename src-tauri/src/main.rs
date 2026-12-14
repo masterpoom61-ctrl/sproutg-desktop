@@ -2,6 +2,7 @@
 
 mod cloud;
 mod octo;
+mod placement;
 mod queue;
 mod secrets;
 mod store;
@@ -185,8 +186,7 @@ async fn connect(app: &AppHandle, operation: &str, value: &V) -> Res<V> {
     let login = operation == "open-bridge-login";
     if login {
         if let Some(w) = app.get_webview_window("google") {
-            let _ = w.set_skip_taskbar(false);
-            ui::show(&w);
+            ui::show_login(&w);
             return Ok(json!({"ok":true}));
         }
     }
@@ -220,6 +220,7 @@ async fn connect(app: &AppHandle, operation: &str, value: &V) -> Res<V> {
                 tokio::time::sleep(Duration::from_millis(250)).await;
             }
             d.cloud.reset();
+            placement::save(&w);
             w.destroy().map_err(|e| e.to_string())?;
             for _ in 0..50 {
                 if app.get_webview_window("google").is_none() {
@@ -329,6 +330,7 @@ async fn dispatch(w: &WebviewWindow, op: &str, args: &V) -> Res<V> {
         "close-settings-window" | "close-stats-window" | "close-company-window"
             if label != "main" =>
         {
+            placement::save(w);
             ui::send(app, label, "prepare-close", &V::Null);
             let close = w.clone();
             tauri::async_runtime::spawn(async move {

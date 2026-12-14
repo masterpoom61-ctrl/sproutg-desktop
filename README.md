@@ -1,4 +1,4 @@
-# SproutG 3.1.3
+# SproutG 3.1.4
 
 SproutG is a Windows x64 desktop client built with [Tauri 2 and Rust](src-tauri/README.md). Local HTML, CSS and JavaScript are embedded in SproutG.exe and displayed by the system WebView2 runtime. Rust manages windows, local data, the [durable write queue](v3/core/src/lib.rs) and GitHub updates. A separate Google session connects to the configured Apps Script deployment.
 
@@ -73,7 +73,7 @@ On a clean installation, enter the Apps Script Web App deployment URL or ID. A W
 ```bash
 npm run dist:win -- --publish never
 npm run check:update
-node scripts/validate-release.js --dir dist --tag v3.1.3
+node scripts/validate-release.js --dir dist --tag v3.1.4
 ```
 
 ## Release With GitHub Auto-Update

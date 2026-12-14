@@ -1,34 +1,25 @@
 {
   "name": "sproutg-desktop",
   "productName": "SproutG",
-  "version": "3.0.0",
-  "description": "SproutG Desktop with a native Rust core, Google Sheets sync and GitHub updates",
-  "main": "src/main.js",
+  "version": "3.1.0",
+  "description": "SproutG Desktop for Windows with Tauri 2, Rust and WebView2",
   "license": "MIT",
   "scripts": {
+    "start": "node scripts/desktop.cjs run",
+    "dev": "node scripts/desktop.cjs run",
+    "build:desktop": "node scripts/desktop.cjs build",
     "build:core": "node scripts/build-core.js",
     "check:update": "node scripts/check-update.js",
-    "prestart": "npm run build:core",
-    "predev": "npm run build:core",
     "pretest": "node scripts/build-core.js --test",
-    "predist:win": "npm run build:core",
-    "predist:win:publish": "npm run build:core",
-    "start": "electron .",
-    "dev": "electron .",
+    "test": "node scripts/desktop.cjs test && node --test && node scripts/check-js.js",
     "check": "node scripts/check-js.js",
-    "test": "node --test && node scripts/check-js.js",
     "make-ico": "node scripts/make-ico.js",
-    "dist:win": "electron-builder --win",
-    "dist:win:publish": "electron-builder --win --publish always"
-  },
-  "dependencies": {
-    "electron-store": "^8.2.0",
-    "electron-updater": "^6.8.9"
+    "dist:win": "node scripts/desktop.cjs package"
   },
   "devDependencies": {
-    "electron": "^43.2.0",
     "electron-builder": "^26.15.3",
-    "png-to-ico": "^2.1.0"
+    "png-to-ico": "^2.1.0",
+    "electron-updater": "^6.8.9"
   },
   "overrides": {
     "brace-expansion": "5.0.8"

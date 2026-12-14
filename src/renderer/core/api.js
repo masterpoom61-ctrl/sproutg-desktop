@@ -769,6 +769,9 @@
     badge.dataset.status = status;
     badge.dataset.health = bridgeHealth(state);
     badge.innerHTML = '<span class="bridgeBadge__label">Статус:</span><span class="bridgeBadge__mark" aria-hidden="true"></span>';
+    if(status === 'login-required'){
+      badge.querySelector('.bridgeBadge__label').textContent='Войти в Google';
+    }
     const mark = badge.querySelector('.bridgeBadge__mark');
     if (mark) {
       const busy = !state?.ready && (status === 'connecting' || status === 'reconnecting' || status === 'timeout');
@@ -826,10 +829,18 @@
   window.addEventListener('DOMContentLoaded', () => {
     const badge = document.getElementById('bridgeBadge');
     if (badge) {
+      badge.setAttribute('role','button');
+      badge.tabIndex=0;
+      badge.addEventListener('keydown',event=>{
+        if(event.key==='Enter'||event.key===' '){event.preventDefault();badge.click();}
+      });
       badge.addEventListener('click', async (event) => {
         event.stopPropagation();
         const state = await window.sproutg.getBridgeState().catch(() => null);
         if (state) renderBridgeState(state);
+        if (state?.status === 'login-required' || state?.status === 'missing-url') {
+          return window.sproutg.openBridgeLogin();
+        }
         toggleBridgePopup();
       });
     }

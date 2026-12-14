@@ -11,8 +11,8 @@ const {NsisUpdater} = require('electron-updater/out/NsisUpdater');
 const pkg = require('../package.json');
 const {updates} = require('../sproutg.config.json');
 const release = path.resolve(process.argv[2] || 'dist');
-const resources = path.join(release,'win-unpacked','resources');
-const appUpdateConfigPath = path.join(resources,'app-update.yml');
+const resources = path.join(release,'win-unpacked');
+
 const githubPath = '/'+updates.owner+'/'+updates.repo+'/releases';
 const tag = 'v'+pkg.version;
 const installer = pkg.productName+'-Setup-'+pkg.version+'.exe';
@@ -21,7 +21,7 @@ const sha512 = file=>crypto.createHash('sha512').update(fs.readFileSync(file)).d
 
 async function check(version,dir) {
   const app = {version,name:pkg.productName,isPackaged:true,whenReady:async()=>{},
-    appUpdateConfigPath,baseCachePath:dir,userDataPath:dir,onQuit:()=>{}};
+    appUpdateConfigPath:path.join(dir,'app-update.yml'),baseCachePath:dir,userDataPath:dir,onQuit:()=>{}};
   const updater = new NsisUpdater(null, app);
   updater.logger = null;
   updater.channel = updates.channel;
@@ -71,21 +71,31 @@ async function run(){
   assert.equal(updates.provider,'github');
   assert.equal(updates.channel,'latest');
   assert.equal(pkg.repository.url,'https://github.com/'+updates.owner+'/'+updates.repo+'.git');
-  const config=fs.readFileSync(appUpdateConfigPath,'utf8');
-  for(const key of ['owner','repo','provider']) assert.ok(config.includes(key+': '+updates[key]));
-  assert.ok(!/^\s*token:/mi.test(config));
-  const modulePath = path.join(resources,'native','sproutg.node');
-  assert.equal(sha512(modulePath),sha512(path.resolve(__dirname,'../out/native/sproutg.node')));
-  assert.equal(require(modulePath).version(),pkg.version);
+  const files=fs.readdirSync(resources);
+  assert.ok(files.includes('SproutG.exe'));
+  assert.ok(files.every(name=>['SproutG.exe','WebView2Loader.dll'].includes(name)),files.join(','));
+  const exe=fs.readFileSync(path.join(resources,'SproutG.exe'));
+  assert.equal(exe.subarray(0,2).toString(),'MZ');
+  assert.ok(exe.includes(Buffer.from("__TAURI_INTERNALS__")) && exe.includes(Buffer.from("src/renderer/app.html")) && exe.includes(Buffer.from("google-webview")) && !exe.includes(Buffer.from("electron.asar")));
+  const tauri=require('../src-tauri/tauri.conf.json');
+  assert.equal(tauri.identifier,'com.sproutg.desktop');
+  assert.equal(pkg.version,tauri.version);
   const map = JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(release,installer+'.blockmap'))));
   assert.equal(map.version,'2');
   const size=map.files.reduce((n,f)=>n+f.sizes.reduce((a,b)=>a+b,0),0);
   assert.equal(size,fs.statSync(path.join(release,installer)).size);
   const temp=fs.mkdtempSync(path.join(os.tmpdir(),'sproutg-updater-'));
   try {
-    await check('2.4.3',temp);
+    // The existing Electron client's config is only an input to this migration test.
+    fs.writeFileSync(path.join(temp,'app-update.yml'),['provider: github','owner: '+updates.owner,'repo: '+updates.repo,'updaterCacheDirName: sproutg-desktop-updater'].join('\n'));
+    for (const version of ['2.4.3','3.0.0']) {
+      const isolated=path.join(temp,version);
+      fs.mkdirSync(isolated);
+      fs.copyFileSync(path.join(temp,'app-update.yml'),path.join(isolated,'app-update.yml'));
+      await check(version,isolated);
+    }
     await check(pkg.version,temp);
-    console.log('Offline GitHub update OK | 2.4.3 -> '+pkg.version+' | local NSIS download verified | no reinstall');
+    console.log('Offline GitHub update OK | Electron 2.4.3 / 3.0.0 -> Tauri '+pkg.version+' | local NSIS download verified | no reinstall');
   } finally {
     if (path.dirname(temp)===path.resolve(os.tmpdir()) && path.basename(temp).startsWith('sproutg-updater-')) {
       fs.rmSync(temp,{recursive:true,force:true});

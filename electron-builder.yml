@@ -1,13 +1,7 @@
 appId: com.sproutg.desktop
 productName: SproutG
-files:
-  - "src/**/*"
-  - "assets/**/*"
-  - "sproutg.config.json"
-asar: true
-extraResources:
-  - from: out/native/sproutg.node
-    to: native/sproutg.node
+# NSIS packaging only. The inputs come from cargo via --prepackaged.
+electronVersion: "43.2.0"
 directories:
   buildResources: assets
 win:
@@ -18,6 +12,7 @@ win:
 nsis:
   oneClick: false
   perMachine: false
+  packElevateHelper: false
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: always
   createStartMenuShortcut: true

@@ -168,7 +168,7 @@ initialDesktopSettings.then(s=>{
   applyDesktopSettings(s || { theme: 'dark-classic' });
 });
 
-  const APP_VERSION = '3.0.0';
+  const APP_VERSION = '3.1.0';
   document.getElementById('homeVersion').textContent = 'v' + APP_VERSION;
   const PAGE_KEY = 'FarmA.page';
   const HOME_RETURN_KEY = 'FarmA.homeReturnPage';
@@ -1582,6 +1582,20 @@ initialDesktopSettings.then(s=>{
   document.getElementById('profile').addEventListener('keydown', (e)=>{ if(e.key==='Enter'){ e.preventDefault(); search(); }});
   document.getElementById('fltText').addEventListener('input', ()=>{ renderFilterList(); updateHeaderNav(); });
   document.getElementById('profilePill').addEventListener('click', async ()=>{ if(current?.profileName) await copyText(current.profileName); });
+  // Bind the static controls once. Never interpret strings from a sheet as JS.
+  const toolbarActions = {
+    choosePage, toggleEdit, navPrev, navNext, search, runFilter, clearFilter,
+    loadWork, toggleDeleted, syncProfile, toggleMccEdit, mccNavPrev, mccNavNext,
+    mccSearch, loadMccOverview, mccToggleDeleted, mccSyncProfile,
+    scrollTabs: value => scrollTabs(Number(value)),
+    scrollMccTabs: value => scrollMccTabs(Number(value))
+  };
+  document.querySelectorAll('button[data-app-action]').forEach(button => {
+    const {appAction, appValue} = button.dataset;
+    if (!Object.hasOwn(toolbarActions, appAction)) return;
+    button.addEventListener('click', () => toolbarActions[appAction](appValue));
+  });
+
   document.getElementById('pageSwitchO1').addEventListener('change', (e)=>choosePage(e.target.value));
 
   document.getElementById('mccProfileInput').addEventListener('keydown', (e)=>{ if(e.key==='Enter'){ e.preventDefault(); mccSearch(); }});
@@ -1625,6 +1639,13 @@ initialDesktopSettings.then(s=>{
     setupPointsHud();
     setupExtraWork();
     const settings = await initialDesktopSettings;
+    // Import navigation only. Card bodies always come from the connected sheet.
+    if(settings?.tabScope && settings?.importedTabs?.length) {
+      try {
+        const key = 'mcc:profileTabs:v3:' + settings.tabScope;
+        if(localStorage.getItem(key) === null) localStorage.setItem(key,JSON.stringify(settings.importedTabs));
+      } catch (_) {}
+    }
     loadMccProfileTabsFromStorage(settings?.tabScope);
     renderMccProfileTabsSelect();
     startPassCatalogSync();
@@ -1890,7 +1911,7 @@ initialDesktopSettings.then(s=>{
 
   async function setupWorkSession_(){
     const cancelRestore = (event)=>{
-      if(!event.isTrusted) return;
+      if(!event.isTrusted || event.target?.closest?.('#bridgeBadge, .bridgeStatusPopup')) return;
       workSessionUserAction = true;
       if(workSessionPending){
         const wasRestoringO1 = workSessionPending.page === 'O1';
@@ -1924,6 +1945,22 @@ initialDesktopSettings.then(s=>{
     document.addEventListener('visibilitychange', persistWorkSession_);
     try {
       const saved = window.SproutWorkSession.normalize(await window.sproutg?.getWorkSession?.());
+      // The WebView2 Google profile is initially signed out. A login click
+      // must not clear the last card or block opening the home screen.
+      if(saved && window.sproutg?.onBridgeState && window.sproutg?.getBridgeState) {
+        await new Promise(resolve=>{
+          let finished=false;
+          let unsubscribe;
+          const ready=state=>{
+            if(finished || !state?.ready)return;
+            finished=true;
+            if(typeof unsubscribe==='function')unsubscribe();
+            resolve();
+          };
+          unsubscribe=window.sproutg.onBridgeState(ready);
+          window.sproutg.getBridgeState().then(ready).catch(()=>{});
+        });
+      }
       workSessionReady = true;
       if(workSessionUserAction || !saved){ persistWorkSession_(); return; }
       workSessionPending = saved;

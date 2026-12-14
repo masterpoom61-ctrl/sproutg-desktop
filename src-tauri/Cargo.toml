@@ -1,0 +1,50 @@
+[package]
+name = "sproutg"
+version = "3.1.0"
+description = "SproutG Desktop"
+license = "MIT"
+publish = false
+edition = "2021"
+build = "build.rs"
+
+[[bin]]
+name = "SproutG"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+sproutg-core = { path = "../v3/core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+tokio = { version = "1", features = ["sync", "time", "macros", "fs", "rt"] }
+sha2 = "0.10"
+uuid = {version = "1", features = ["v4"] }
+chrono = "0.4"
+reqwest = {version = "0.12", default-features = false, features = ["native-tls", "json"]}
+url = "2"
+rfd = {version = "0.15", default-features = false}
+clipboard-win = "5"
+base64 = "0.22"
+semver = "1"
+rusty-leveldb = "4"
+tempfile = "3"
+tauri-plugin-single-instance = "2"
+windows = { version = "0.62", features = ["Win32_Security_Cryptography","Win32_Foundation","Win32_System_Memory","Win32_System_Com"] }
+webview2-com = "0.39"
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[profile.dev]
+debug = 0
+incremental = false
+
+[profile.release]
+debug = 0
+strip = "symbols"
+opt-level = "s"
+codegen-units = 16

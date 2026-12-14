@@ -1,6 +1,8 @@
-# SproutG 3.0.0
+# SproutG 3.1.0
 
-The [native Rust core](v3/core/src/lib.rs) handles queue decisions, value normalization, receipt checks, the local write journal, request priorities and scoring. Electron hosts the local interface, Google session and GitHub updater. SproutG.Web serves the Sheets API through Apps Script.
+SproutG is a Windows x64 desktop client built with [Tauri 2 and Rust](src-tauri/README.md). Local HTML, CSS and JavaScript are embedded in SproutG.exe and displayed by the system WebView2 runtime. Rust manages windows, local data, the [durable write queue](v3/core/src/lib.rs) and GitHub updates. A separate Google session connects to the configured Apps Script deployment.
+
+After an upgrade from Electron, sign back in to Google using the status button and re-save the 3DS text in Settings if used. The existing Apps Script address is imported on first launch.
 
 ## What Changed In v2.0.2
 
@@ -64,24 +66,24 @@ npm test
 npm start
 ```
 
-On first launch, paste the Apps Script Web App deploy URL or deploy ID. The stored value remains in `electron-store` under `web.url`.
+On a clean installation, enter the Apps Script Web App deployment URL or ID. A Windows WebView2 runtime is required.
 
 ## Windows Build
 
 ```bash
 npm run dist:win -- --publish never
 npm run check:update
-node scripts/validate-release.js --dir dist --tag v3.0.0
+node scripts/validate-release.js --dir dist --tag v3.1.0
 ```
 
 ## Release With GitHub Auto-Update
 
-The [release workflow](.github/workflows/release.yml) is triggered by a stable version tag matching the package. It builds the Rust module and NSIS installer, simulates a 2.4.3 update and verifies the installer, blockmap and `latest.yml` before publishing a GitHub Release as Latest. A push of the release tag starts publication. Keep the private Apps Script export and local user files outside the release.
+The [release workflow](.github/workflows/release.yml) is triggered by a stable version tag matching the package. It builds the native application and NSIS installer, simulates upgrades from 2.4.3 and 3.0.0 and verifies the installer, blockmap and `latest.yml` before publishing a GitHub Release as Latest. A push of the release tag starts publication. Keep the private Apps Script export and local user files outside the release.
 
 ## Compatibility Notes
 
 - `appId` remains `com.sproutg.desktop`.
 - `productName` remains `SproutG`.
-- `persist:sproutg` remains unchanged to preserve Google login/session.
+- WebView2 uses a separate Google session. The old Electron profile remains on disk.
 - NSIS keeps `deleteAppDataOnUninstall: false`.
-- Do not reset `electron-store` or app `userData` during updates.
+- The new local store is in `%APPDATA%\SproutG\tauri-v1`.

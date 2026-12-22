@@ -11,6 +11,12 @@ window.google={script:{get run(){
           return result;
         });
         ok({ok:true,data:{results}});
+      }else if(action==='o1.profileByName' && p.profileName==='Layout O1'){
+        ok({ok:true,data:{row:42,profileName:p.profileName,groups:[{name:'Аккаунт',fields:[
+          {col:'O',label:'Дата',isDateField:true,value:''},
+          {col:'Y',label:'Номер',value:''},
+          {col:'AE',label:'Статус',isDropdown:true,options:['С 2','С 1','Номер С 1','C1'],value:''}
+        ]}]}});
       }else if(action==='mcc.profile' && p.profileName==='Layout 30'){
         const rows=Array.from({length:30},(_,i)=>({
           row:i+12,accountName:String(i+1).padStart(2,'0'),values:{N:i%2?'+' : '?'}

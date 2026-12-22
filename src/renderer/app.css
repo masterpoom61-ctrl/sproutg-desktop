@@ -432,19 +432,28 @@ body{
       display:flex;align-items:center;justify-content:space-between;gap:10px;
       flex-wrap:wrap;
     }
+    .fhTop:has(.sheetToggle){flex-wrap:nowrap;}
     .fhMeta{color:var(--muted);font-size:11px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;}
+    .sheetToggle{
+      display:inline-flex;align-items:center;padding:2px;cursor:pointer;
+      border:1px solid var(--line-strong);border-radius:999px;
+      background:var(--surface);color:var(--muted);font:inherit;font-size:12px;font-weight:700;
+    }
+    .sheetToggle span{padding:5px 7px;border-radius:999px;}
+    .sheetToggle [aria-current]{background:var(--text);color:var(--bg);}
+    .sheetToggle:hover span:not([aria-current]){color:var(--text);}
 
     .fhRight{
       display:flex;gap:8px;align-items:center;flex-wrap:wrap;
       min-width:0;
     }
+    .sheetToggle + .fhRight{justify-content:flex-end;}
+    #fixedHeaderO1 .profilePill{flex:1 1 60px;}
     #fixedHeaderMcc .fhRight{
-      flex:1 1 auto;
-      justify-content:flex-end;
-      flex-wrap:nowrap;
+      flex:1 1 0;
     }
     #fixedHeaderMcc .profilePill{
-      flex:0 0 auto;
+      flex:1 1 56px;
       max-width:170px;
     }
 
@@ -1787,6 +1796,7 @@ body{
     }
     .mccProfileTabs.show{display:block;}
     .mccProfileTabsSelect{
+      width:100%;
       border:1px solid var(--line-strong);
       background:rgba(0,0,0,.24);
       color:var(--text);
@@ -1799,8 +1809,8 @@ body{
     .mccHeaderSelectWrap{
       display:none;
       max-width:170px;
-      width:170px;
-      flex:0 0 170px;
+      min-width:0;
+      flex:1 1 64px;
     }
     .mccHeaderSelectWrap.show{display:block;}
 

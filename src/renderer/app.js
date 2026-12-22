@@ -168,7 +168,7 @@ initialDesktopSettings.then(s=>{
   applyDesktopSettings(s || { theme: 'dark-classic' });
 });
 
-  const APP_VERSION = '3.1.4';
+  const APP_VERSION = '3.1.5';
   document.getElementById('homeVersion').textContent = 'v' + APP_VERSION;
   const PAGE_KEY = 'FarmA.page';
   const HOME_RETURN_KEY = 'FarmA.homeReturnPage';
@@ -2808,9 +2808,6 @@ initialDesktopSettings.then(s=>{
       delEl.title='';
     }
 
-    const meta=document.getElementById('fhMeta');
-    meta.textContent = '';
-
     const btnEdit=document.getElementById('btnEdit');
     btnEdit.disabled = !current;
     btnEdit.textContent = editMode ? 'Готово' : 'Редактировать';
@@ -3935,7 +3932,7 @@ initialDesktopSettings.then(s=>{
               }
               trackO1ServerConvergence_(ctx, acceptedApplied, payload);
             }
-            if(staleCols.length){
+            if(staleCols.length && !Object.hasOwn(acceptedApplied, opts.primaryCol)){
               logSave_('O1', 'stale success settled without UI overwrite', { row, cols, staleCols, writeId });
             } else if(activeContext || opts.notifyInactive){
               onOk?.({ ...payload, applied: Object.keys(acceptedApplied).length ? acceptedApplied : rawApplied, context: ctx });
@@ -3966,7 +3963,7 @@ initialDesktopSettings.then(s=>{
                 profileName:ctx.profileName
               }, error);
             }
-            if(staleCols.length === cols.length){
+            if(staleCols.length === cols.length || staleCols.includes(opts.primaryCol)){
               logSave_('O1', 'stale failure settled', { row, cols, writeId, error });
             } else if(activeContext || opts.notifyInactive){
               onFail?.(error);
@@ -4021,6 +4018,8 @@ initialDesktopSettings.then(s=>{
     const value = opts?.value ?? '';
     if(!row || !col) return null;
     const saveContext = o1WriteContext_(row, opts.saveOptions || {});
+    const updates = { ...opts.relatedUpdates, [col]:value };
+    const saveOptions = { ...opts.saveOptions, primaryCol:col };
 
     if(el && el.dataset.saving === '1'){
       if(field) field.value = value;
@@ -4029,7 +4028,7 @@ initialDesktopSettings.then(s=>{
       delete el.dataset.pendingNextValue;
       markFieldSaving(el, true);
       logSave_('O1', 'superseding value enqueued immediately', { row, col, value });
-      return saveCellInstant(row, col, value, (r)=>{
+      return saveCellsInstant(row, updates, (r)=>{
         const applied = o1AppliedValue_(r, col, value);
         if(field) field.value = applied;
         if('value' in el) el.value = applied;
@@ -4043,7 +4042,7 @@ initialDesktopSettings.then(s=>{
         el.dataset.unsaved = '1';
         markFieldSaveError(el);
         opts.onFailed?.(err);
-      }, opts.saveOptions || {});
+      }, saveOptions);
     }
 
     if(el){
@@ -4084,7 +4083,7 @@ initialDesktopSettings.then(s=>{
       }
     };
 
-    return saveCellInstant(row, col, committedValue, (r)=>{
+    return saveCellsInstant(row, updates, (r)=>{
       const applied = o1AppliedValue_(r, col, committedValue);
       if(field) field.value = applied;
       if(el){
@@ -4098,7 +4097,7 @@ initialDesktopSettings.then(s=>{
       if(el) markFieldSaveError(el);
       opts.onFailed?.(err);
       finish(false);
-    }, opts.saveOptions || {});
+    }, saveOptions);
   }
 
   function rerenderCurrentO1Soft(row, reason = 'inline-save'){
@@ -5221,10 +5220,24 @@ initialDesktopSettings.then(s=>{
               }
             }
 
+            const relatedUpdates = {};
+            if(col === 'AE' && /^(?:Номер\s+)?[СC]\s*1$/i.test(newVal.trim())
+                && fieldMap.O && !String(fieldMap.O.value ?? '').trim()){
+              const date = fieldsWrap.querySelector('input[data-col="O"]');
+              if(date && !date.value && date.dataset.unsaved !== '1'){
+                const today = isoTodayLocal();
+                relatedUpdates.O = today;
+                fieldMap.O.value = today;
+                date.value = today;
+                date.dataset.prevValue = today;
+                updateAllGroupBadges();
+              }
+            }
             commitO1CellFromElement({
               row: res.row,
               col: f.col,
               value: newVal,
+              relatedUpdates,
               el: sel,
               field: f,
               saveOptions: { tabKey: getTabKey(res.row), profileName: res.profileName || '' },
@@ -5383,8 +5396,9 @@ initialDesktopSettings.then(s=>{
         }
 
         // TEXT
+        const isNumber = o1LabelForField(f).trim().toLowerCase() === 'номер';
         const isEmptyInlineText = !editMode && !String(f.value ?? '').trim() && (
-          (g.name === 'Аккаунт' && (col === 'X' || col === 'AD')) || (isO1Verification && col === 'BM')
+          isNumber || (g.name === 'Аккаунт' && (col === 'X' || col === 'AD')) || (isO1Verification && col === 'BM')
         );
         if(editMode || (g.name==='Речек' && col==='BS') || isEmptyInlineText){
           const inp=document.createElement('input');
@@ -5393,6 +5407,20 @@ initialDesktopSettings.then(s=>{
           inp.value=String(f.value ?? '');
           inp.dataset.col = f.col;
           inp.dataset.row = String(res.row);
+
+          if(isNumber){
+            inp.inputMode = 'numeric';
+            inp.addEventListener('paste', event=>{
+              if(event.clipboardData && !/\d/.test(event.clipboardData.getData('text/plain'))){
+                event.preventDefault();
+                toast('В тексте нет цифр');
+              }
+            });
+            inp.addEventListener('input', ()=>{
+              const digits = inp.value.replace(/\D/g, '');
+              if(inp.value !== digits) inp.value = digits;
+            });
+          }
 
           if(g.name==='Речек' && col==='BS'){
             inp.dataset.bs = '1';
@@ -5450,12 +5478,16 @@ initialDesktopSettings.then(s=>{
 
           let lastInlineValue = String(f.value ?? '');
           const commitText = ()=>{
+            if(isNumber){
+              inp.value = inp.value.replace(/\D/g, '');
+              if(isEmptyInlineText && !inp.value) return;
+            }
             if(g.name==='Речек' && col==='BS' && inp.dataset.placeholderDefault === '1'){
               return;
             }
             if(g.name === 'Речек' && col === 'BS') inp.value = window.SproutExpense.formatExpense(inp.value) ?? inp.value;
             const nextValue = inp.value;
-            if(isEmptyInlineText && lastInlineValue === nextValue && inp.dataset.unsaved !== '1') return;
+            if(isEmptyInlineText && lastInlineValue === nextValue && (inp.dataset.saving === '1' || inp.dataset.unsaved !== '1')) return;
             lastInlineValue = nextValue;
             f.value = nextValue;
             if(g.name==='Речек' && col==='BS') applyBSColor(inp, nextValue);
@@ -5477,6 +5509,11 @@ initialDesktopSettings.then(s=>{
                 toast('Сохранено');
                 if(isProxyMain) updateProxyFieldsFromServer('O1', res, nextValue);
                 const finalValue = String(applied ?? nextValue).trim();
+                if(isNumber && isEmptyInlineText && finalValue && inp.value === finalValue){
+                  inp.value = '';
+                  lastInlineValue = '';
+                  return;
+                }
                 if(isEmptyInlineText && finalValue && inp.isConnected && !editMode && inp.value.trim() === finalValue){
                   rerenderCurrentO1Soft(res.row, `inline-${col}-locked`);
                 }
@@ -6388,9 +6425,6 @@ initialDesktopSettings.then(s=>{
   }
 
   function updateMccHeader(){
-    const meta = document.getElementById('mccMeta');
-    meta.textContent = '';
-
     const btnEdit = document.getElementById('mccBtnEdit');
     btnEdit.disabled = !mccProfile;
     btnEdit.textContent = mccEditMode ? 'Готово' : 'Редактировать';

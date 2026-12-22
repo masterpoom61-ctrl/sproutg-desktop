@@ -40,6 +40,42 @@
     window.__sproutgReceive('bridge-state',saved);
     return checks;
   }
+  async function checkO1(){
+    document.querySelector('#pageSelector [data-app-value="O1"]').click();
+    document.querySelector('#fixedHeaderO1 .sheetToggle').click();
+    assert(document.querySelector('#pageMcc.active'),'switch to MCC');
+    document.querySelector('#fixedHeaderMcc .sheetToggle').click();
+    assert(document.querySelector('#pageO1.active'),'switch to O1');
+    document.getElementById('profile').value='Layout O1';
+    document.querySelector('[data-app-action="search"]').click();
+    const field=col=>document.querySelector('#out [data-col="'+col+'"]');
+    for(let i=0;i<80 && !field('AE');i++)await wait(60);
+    assert(field('AE') && field('O'),'O1 layout');
+    function change(col,value){
+      field(col).value=value;
+      field(col).dispatchEvent(new Event('change',{bubbles:true}));
+    }
+    change('AE','С 2');
+    assert(!field('O').value,'unrelated status');
+    const today=new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Ho_Chi_Minh'});
+    change('AE','С 1');
+    assert(field('O').value===today,'C 1 date');
+    change('O','2025-02-13');
+    change('AE','Номер С 1');
+    assert(field('O').value==='2025-02-13','preserve existing date');
+    const phone=field('Y');
+    assert(phone instanceof HTMLInputElement,'empty number');
+    phone.value='+00 (123) 45-67';
+    phone.dispatchEvent(new InputEvent('input',{inputType:'insertFromPaste',bubbles:true}));
+    assert(phone.value==='001234567','paste digits');
+    for(let i=0;i<80 && phone.value;i++)await wait(60);
+    assert(!phone.value && !phone.dataset.unsaved,'clear saved number');
+    phone.dispatchEvent(new Event('blur'));
+    document.getElementById('btnEdit').click();
+    assert(field('Y').value==='001234567','retain number after blur');
+    document.getElementById('btnEdit').click();
+    document.getElementById('btnHome').click();
+  }
   async function checkMccNavigation(api) {
     await send({testWidth:420});
     await api.setSetting({zoom:0.9,fontScale:0.95,graphicsMode:'ultra',theme:'aurora'});
@@ -102,7 +138,7 @@
       return send({ok:true,page:location.pathname,placement:true});
     }
     const a=window.sproutg;
-    assert(document.getElementById('homeVersion').textContent==='v3.1.4','version');
+    assert(document.getElementById('homeVersion').textContent==='v3.1.5','version');
     assert(document.querySelectorAll('#pageSelector .sectionLink').length===3,'home');
     assert(document.querySelectorAll('#pageMcc .filtersGrid').length===0,'filters');
     assert(!document.querySelector('[onclick]'),'inline click handler');
@@ -136,6 +172,7 @@
     await a.setSetting({theme:'light-classic'});
     assert((await a.getSettings()).theme==='light-classic','theme');
     await send({testPlacement:true});
+    await checkO1();
     const gaps=await checkMccNavigation(a);
     await wait(450);
     const spinner=document.querySelector('.apiSpinner');

@@ -298,6 +298,14 @@ async fn dispatch(w: &WebviewWindow, op: &str, args: &V) -> Res<V> {
         "get-version" => Ok(json!(VERSION)),
         "bridge-state" => Ok(d.state()),
         "get-storage-integrity" => Ok(d.state()["storageIntegrity"].clone()),
+        "profile-cache" if label == "main" => {
+            let p = d.profile.lock().unwrap();
+            let scope = p.scope();
+            if scope.is_empty() || scope != s(&args[1]) {
+                return Ok(V::Null);
+            }
+            secrets::profile_cache(&p.dir, &scope, val)
+        }
         "get-work-session" if label == "main" => Ok(d.profile.lock().unwrap().session_data()),
         "save-work-session" if label == "main" => {
             d.profile.lock().unwrap().save_session(val, s(&args[1]))?;
@@ -348,13 +356,20 @@ async fn dispatch(w: &WebviewWindow, op: &str, args: &V) -> Res<V> {
                 .and_then(std::fs::metadata)
                 .map(|m| m.len())
                 .unwrap_or_default();
-            let mut bytes = 0;
+            let mut bytes = size(&dir.join("profile-cache"));
             for profile in ["local-webview", "google-webview"] {
                 bytes += size(&dir.join(profile).join("EBWebView/Default/Cache"));
             }
             Ok(json!({"appBytes":app_bytes,"cacheBytes":bytes,"userData":dir}))
         }
         "clear-cache" => {
+            {
+                let p = d.profile.lock().unwrap();
+                let dir = p.dir.join("profile-cache");
+                if dir.exists() {
+                    std::fs::remove_dir_all(dir).map_err(|e| e.to_string())?;
+                }
+            }
             secrets::clear_cache(app)?;
             Ok(yes)
         }

@@ -447,16 +447,50 @@ body{
       display:flex;gap:8px;align-items:center;flex-wrap:wrap;
       min-width:0;
     }
-    .sheetToggle + .fhRight{justify-content:flex-end;}
-    #fixedHeaderO1 .profilePill{flex:1 1 60px;}
-    #fixedHeaderMcc .fhRight{
-      flex:1 1 0;
+    .sheetToggle + .fhRight{flex:1 1 0;flex-wrap:nowrap;justify-content:flex-end;gap:6px;}
+    .sheetToggle + .fhRight .profilePill{flex:1 1 0;display:block;text-overflow:ellipsis;}
+    .sheetToggle + .fhRight .btn{flex:none;}
+    .historyToggle{
+      flex:none;width:33px;height:33px;display:grid;place-items:center;cursor:pointer;
+      padding:0;border:1px solid var(--line-strong);color:var(--text);background:var(--surface);border-radius:11px;
     }
-    #fixedHeaderMcc .profilePill{
-      flex:1 1 56px;
-      max-width:170px;
+    .historyToggle svg{width:17px;height:17px;}
+    .historyToggle:is(:hover,[aria-expanded=true]){background:var(--surface-hover);}
+    #profileHistory{
+      position:fixed;inset:auto;margin:0;padding:5px;width:min(320px,calc(100vw - 20px));
+      max-height:min(365px,65vh);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;
+      border-radius:14px;border:1px solid var(--line-strong);background:var(--bg);color:var(--text);
+      box-shadow:0 12px 32px #0005;font-size:13px;
     }
-
+    #profileHistory:has(.historyList + .historyHeading) .historyList{
+      max-height:min(148px,25vh);overflow:auto;scrollbar-width:thin;
+    }
+    #fixedHeaderO1 .navStage{min-width:0;flex:1;}
+    #fixedHeaderO1 :is(.banText,.deletedText){overflow:hidden;text-overflow:ellipsis;}
+    #profileHistory button{
+      display:flex;align-items:center;width:100%;gap:7px;min-height:33px;border:0;border-radius:8px;
+      cursor:pointer;color:inherit;background:transparent;padding:6px 8px;font:inherit;text-align:left;
+    }
+    #profileHistory button:is(:hover,:focus-visible){background:var(--surface-hover);}
+    #profileHistory button[aria-current]{background:var(--surface);font-weight:700;}
+    #profileHistory .historyName{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;}
+    #profileHistory time{margin-left:auto;color:var(--muted);font-size:11px;white-space:nowrap;font-variant-numeric:tabular-nums;}
+    #profileHistory .historyHeading{padding:7px 8px 4px;color:var(--muted);font-size:11px;font-weight:700;}
+    #profileHistory .historyCode{
+      font:900 15px/1.1 Arial,sans-serif;letter-spacing:.4px;background-clip:text;color:transparent;
+      filter:drop-shadow(0 0 1px #0009);flex:none;
+    }
+    @media(max-width:390px){
+      .sheetToggle + .fhRight .btn{padding-inline:6px;font-size:11px;}
+      .sheetToggle span{padding-inline:4px;}
+      .fhTop:has(.sheetToggle){gap:4px;}
+      .sheetToggle + .fhRight{gap:4px;}
+    }
+    @media(max-width:340px){
+      .sheetToggle + .fhRight .btn{font-size:0;}
+      .sheetToggle + .fhRight .btn::after{content:'✎';font-size:14px;}
+      .sheetToggle + .fhRight .btn[data-editing=true]::after{content:'✓';}
+    }
     .profilePill{
       display:inline-flex;align-items:center;gap:8px;
       border:1px solid var(--line-strong);
@@ -1795,25 +1829,6 @@ body{
       display:none;
     }
     .mccProfileTabs.show{display:block;}
-    .mccProfileTabsSelect{
-      width:100%;
-      border:1px solid var(--line-strong);
-      background:rgba(0,0,0,.24);
-      color:var(--text);
-      border-radius:12px;
-      padding:6px 10px;
-      font-size:11px;
-      height:30px;
-      max-width:170px;
-    }
-    .mccHeaderSelectWrap{
-      display:none;
-      max-width:170px;
-      min-width:0;
-      flex:1 1 64px;
-    }
-    .mccHeaderSelectWrap.show{display:block;}
-
     .mccOverviewRow{
       display:flex;
       align-items:center;

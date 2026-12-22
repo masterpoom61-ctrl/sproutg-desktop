@@ -168,7 +168,7 @@ initialDesktopSettings.then(s=>{
   applyDesktopSettings(s || { theme: 'dark-classic' });
 });
 
-  const APP_VERSION = '3.1.5';
+  const APP_VERSION = '3.1.6';
   document.getElementById('homeVersion').textContent = 'v' + APP_VERSION;
   const PAGE_KEY = 'FarmA.page';
   const HOME_RETURN_KEY = 'FarmA.homeReturnPage';
@@ -177,6 +177,39 @@ initialDesktopSettings.then(s=>{
   const THEME_ALIASES = { dark:'dark-classic', light:'light-classic', 'midnight-pro':'dark-midnight-pro', forest:'dark-forest', 'cyberpunk-neon':'cyberpunk' };
 
   let current = null;
+  let profileHistory;
+  const snapshotTimers = new Map();
+
+  async function snapshotRequest(action,page,name,profile){
+    try{
+      const data = await window.sproutg?.profileCache?.({action,page,name,profile});
+      if(action === 'get' && String(data?.profileName || '').trim() === name) return data;
+    }catch(error){ console.warn('[SproutG] Кэш профиля недоступен',String(error)); }
+    return null;
+  }
+
+  function saveSnapshot(page,profile){
+    const name=String(profile?.profileName || '').trim();
+    if(!name || profile.__loading) return;
+    const key=page+':'+name;
+    clearTimeout(snapshotTimers.get(key)?.timer);
+    const timer=setTimeout(()=>{
+      snapshotTimers.delete(key);
+      if(String(profile.profileName).trim()===name) snapshotRequest('put',page,name,profile);
+    },100);
+    snapshotTimers.set(key,{profile,timer});
+  }
+
+  function editingCard(id){
+    const active=document.activeElement;
+    return document.getElementById(id)?.contains(active) && active.matches('input,textarea,select,[contenteditable]');
+  }
+
+  function openO1History(entry){
+    const key=getTabKey(entry.row,entry.profileName);
+    window.sproutgApi.invalidate('o1');
+    openByRow(entry.row,{expectedProfileName:entry.profileName,navInfo:tabNav[key],fromHistory:true});
+  }
   let editMode = false;
 
   const openTabs = [];
@@ -1608,13 +1641,6 @@ initialDesktopSettings.then(s=>{
   document.getElementById('pageSwitchCompany')?.addEventListener('change', (e)=>choosePage(e.target.value));
   document.getElementById('companyAddBtn')?.addEventListener('click', ()=>openCompanyForm());
   document.getElementById('companySubmitBtn')?.addEventListener('click', ()=>submitCompanyForm());
-  document.getElementById('mccProfileTabsSelect')?.addEventListener('change', (e)=>{
-    const key = String(e.target.value || '').trim();
-    const entry = mccProfileTabMap.get(key);
-    if(!entry) return;
-    openMccProfileTab(entry, { targetAccountName: entry.lastAccount || '' });
-  });
-
   document.addEventListener('paste', (event)=>{
     const input = event.target;
     if(!input?.matches?.('input[type="date"]') || input.disabled || input.readOnly) return;
@@ -1639,7 +1665,7 @@ initialDesktopSettings.then(s=>{
     setupPointsHud();
     setupExtraWork();
     const settings = await initialDesktopSettings;
-    // Import navigation only. Card bodies always come from the connected sheet.
+    // Import legacy navigation only. Snapshots are scoped to this deployment.
     if(settings?.tabScope && settings?.importedTabs?.length) {
       try {
         const key = 'mcc:profileTabs:v3:' + settings.tabScope;
@@ -1647,7 +1673,19 @@ initialDesktopSettings.then(s=>{
       } catch (_) {}
     }
     loadMccProfileTabsFromStorage(settings?.tabScope);
-    renderMccProfileTabsSelect();
+    profileHistory = window.SproutHistory.create(settings?.tabScope,{
+      mcc:()=>mccProfileTabs,
+      active:page=>page==='O1' ? current?.profileName : mccProfile?.profileName,
+      openMcc:entry=>{
+        window.sproutgApi.invalidate('mcc');
+        openMccProfileTab(entry,{targetAccountName:entry.lastAccount});
+      },
+      openO1:openO1History,
+      openGroup:entry=>{
+        window.sproutgApi.invalidate('o1');
+        openWorkGroupInTabs(entry.items,entry.nav,true);
+      }
+    });
     startPassCatalogSync();
     initTheme();
     setupDesktopIntegration();
@@ -2052,7 +2090,7 @@ initialDesktopSettings.then(s=>{
     requestAnimationFrame(adjustMainTop);
     requestAnimationFrame(updateO1TopButton);
     requestAnimationFrame(updateMccTopButton);
-    requestAnimationFrame(updateMccProfileTabsVisibility);
+
     requestAnimationFrame(updateSideSyncButtons);
     if(next === 'MCC') requestAnimationFrame(()=>loadMccOverview({ silent:true }));
     if(next === 'COMPANY') requestAnimationFrame(()=>updateCompanyMeta());
@@ -2478,6 +2516,7 @@ initialDesktopSettings.then(s=>{
     }
 
     tabData[loadedKey] = payload;
+    if(activeTabKey===loadedKey || profileHistory?.has(payload.profileName)) saveSnapshot('O1',payload);
     const resolvedNav = navInfo || sourceNav || tabNav[loadedKey] || null;
     if(resolvedNav) {
       setTabNavContext(
@@ -2504,6 +2543,7 @@ initialDesktopSettings.then(s=>{
     mergeO1LocalValues_(profilePayload);
     const k=getTabKey(profilePayload.row, profilePayload.profileName);
     tabData[k]=profilePayload;
+    saveSnapshot('O1',profilePayload);
     if(!openTabs.includes(k)) openTabs.push(k);
     if(opts.activate !== false){
       activeTabKey=k;
@@ -2810,6 +2850,7 @@ initialDesktopSettings.then(s=>{
 
     const btnEdit=document.getElementById('btnEdit');
     btnEdit.disabled = !current;
+    btnEdit.dataset.editing = String(editMode);
     btnEdit.textContent = editMode ? 'Готово' : 'Редактировать';
 
     const btnSync=document.getElementById('btnSync');
@@ -3138,7 +3179,7 @@ initialDesktopSettings.then(s=>{
       || ''
     ).trim();
 
-    if(!bulk) toast('Открываю…');
+    if(!bulk && !opts?.fromHistory) toast('Открываю…');
     const targetKey=getTabKey(row, expectedProfileName);
 
     if(tabData[targetKey]?.__loading){
@@ -3172,6 +3213,7 @@ initialDesktopSettings.then(s=>{
     const cachedPayload = tabData[targetKey] && !tabData[targetKey].__loading
       ? tabData[targetKey]
       : null;
+    const pendingSnapshot = snapshotTimers.get('O1:'+expectedProfileName)?.profile;
     if(!openTabs.includes(targetKey)) openTabs.push(targetKey);
     const loadingTab = tabData[targetKey] = {
       ...(cachedPayload || {}),
@@ -3190,6 +3232,22 @@ initialDesktopSettings.then(s=>{
     }
     if(!bulk) renderTabs();
 
+    let readingCache;
+    const revision = _o1WriteRevision;
+    if(opts?.fromHistory && expectedProfileName){
+      const showCached = data=>{
+        if(tabData[targetKey] !== loadingTab || !data?.groups || !data.row) return;
+        Object.assign(loadingTab,mergeO1LocalValues_(data));
+        delete loadingTab.__loading;
+        if(activeTabKey === targetKey){
+          document.getElementById('profile').value = expectedProfileName;
+          activateTab(targetKey);
+        }
+      };
+      if(cachedPayload || pendingSnapshot) showCached(cachedPayload || pendingSnapshot);
+      else if(opts.readSnapshot !== false) readingCache = snapshotRequest('get','O1',expectedProfileName).then(showCached);
+    }
+
     const loadJob = (request) => new Promise((resolve) => {
       if(tabData[targetKey] !== loadingTab){ resolve(); return; }
       const onSuccess = res=>{
@@ -3197,6 +3255,15 @@ initialDesktopSettings.then(s=>{
           if(tabData[targetKey] !== loadingTab) return;
           if(opts?.shouldApply && !opts.shouldApply()) return;
           const payload = apiPayload(res);
+          const showingCache = !loadingTab.__loading;
+          if(showingCache){
+            if(!payload || payload.ok === false || String(payload.profileName || '').trim() !== expectedProfileName){
+              if(activeTabKey===targetKey) setError('Не удалось обновить профиль. Показана сохранённая версия.');
+              return;
+            }
+            if(revision !== _o1WriteRevision || getO1PendingCountForRow(row,{tabKey:targetKey,profileName:expectedProfileName})
+                || (activeTabKey===targetKey && (editMode || editingCard('out')))) return;
+          }
           if(!payload || payload.ok === false){
             delete tabData[targetKey];
             delete tabNav[targetKey];
@@ -3256,8 +3323,9 @@ initialDesktopSettings.then(s=>{
             activeTabKey=loadedKey;
             current=tabData[loadedKey];
             document.getElementById('profile').value = payload.profileName || '';
-            renderProfile(current);
-            if(!bulk) toast('Готово');
+            const snap=showingCache ? captureSproutScroll_('o1-refresh') : null;
+            renderProfile(current,{preserveScrollSnapshot:snap});
+            if(!bulk && !showingCache) toast('Готово');
           } else if(!bulk){
             renderTabs();
             refreshColors({ source:'o1', skipFilters:true });
@@ -3270,6 +3338,10 @@ initialDesktopSettings.then(s=>{
         try{
           if(tabData[targetKey] !== loadingTab) return;
           if(opts?.shouldApply && !opts.shouldApply()) return;
+          if(!loadingTab.__loading){
+            if(activeTabKey===targetKey) setError('Нет связи. Показана сохранённая версия.');
+            return;
+          }
           delete tabData[targetKey];
           delete tabNav[targetKey];
           const i=openTabs.indexOf(targetKey);
@@ -3296,6 +3368,7 @@ initialDesktopSettings.then(s=>{
       else google.script.run.withSuccessHandler(onSuccess).withFailureHandler(onFailure).getProfileByRow(row, identity);
     });
     if(bulk) bulk.push(loadJob);
+    else if(opts?.fromHistory) Promise.resolve(readingCache).then(()=>loadJob());
     else o1OpenQueue = o1OpenQueue.then(()=>loadJob(), ()=>loadJob());
   }
 
@@ -3620,7 +3693,7 @@ initialDesktopSettings.then(s=>{
     }
   }
 
-  function openWorkGroupInTabs(items, navBase){
+  function openWorkGroupInTabs(items, navBase, fromHistory = false){
     const allItems = [];
     const seenIdentities = new Set();
     for(const item of (Array.isArray(items) ? items : [])){
@@ -3632,6 +3705,7 @@ initialDesktopSettings.then(s=>{
       allItems.push({ row, profileName });
     }
     if(!allItems.length) return;
+    profileHistory?.group(allItems, navBase);
     clearAllTabs();
     const bulk = [];
     const navInfo = { ...navBase, items:allItems };
@@ -3640,6 +3714,8 @@ initialDesktopSettings.then(s=>{
         navInfo,
         expectedProfileName:item.profileName,
         focus: idx === 0,
+        fromHistory,
+        readSnapshot:idx === 0 || profileHistory?.has(item.profileName),
         bulk
       });
     });
@@ -3735,7 +3811,7 @@ initialDesktopSettings.then(s=>{
     updateO1TabsColors();
     updateO1TopButton();
     updateMccTopButton();
-    updateMccProfileTabsVisibility();
+
   }
 
   // --------------------- Instant save ---------------------
@@ -3921,6 +3997,7 @@ initialDesktopSettings.then(s=>{
             if(Object.keys(acceptedApplied).length){
               _o1WriteRevision += 1;
               rememberO1LocalValues_(row, acceptedApplied, ctx);
+              saveSnapshot('O1',tabData[ctx.tabKey]);
               clearFailedDrafts_('O1', row, Object.keys(acceptedApplied), {
                 profileName:ctx.profileName
               });
@@ -4956,6 +5033,7 @@ initialDesktopSettings.then(s=>{
     stopTotp();
     if(res?.row) mergeO1LocalValues_(res);
     current = res;
+    if(res && profileHistory?.visit(res)) saveSnapshot('O1',res);
     updateHeader();
     renderTabs();
 
@@ -6078,6 +6156,7 @@ initialDesktopSettings.then(s=>{
     const name = String(profile?.profileName || '').trim();
     if(!name) return;
     const key = getMccProfileKey(name);
+    saveSnapshot('MCC',profile);
     mccProfileCache.set(key, { profile, lastUsed: Date.now() });
     pruneMccProfileCache();
   }
@@ -6089,17 +6168,21 @@ initialDesktopSettings.then(s=>{
     return mergeMccLocalValues_(entry.profile);
   }
 
-  function openMccProfileTab(entry, opts = {}){
+  async function openMccProfileTab(entry, opts = {}){
     if(!entry?.profileName) return;
     rememberMccActiveAccount();
     touchMccProfileTab(entry.key);
     mccActiveProfileKey = entry.key;
-    renderMccProfileTabsSelect();
 
     const targetAccountName = String(opts.targetAccountName || '').trim();
-    const cached = getCachedMccProfile(entry.key);
+    const token = nextReqToken('mcc');
+    persistMccProfileTabs();
+    const cached = getCachedMccProfile(entry.key) || await snapshotRequest('get','MCC',entry.profileName);
+    if(!isLatestReq('mcc',token) || (opts.shouldApply && !opts.shouldApply())) return;
     if(cached){
-      const token = nextReqToken('mcc');
+      mergeMccLocalValues_(cached);
+      document.getElementById('mccProfileInput').value = entry.profileName;
+      setMccError('');
       mccProfile = cached;
       mccEditMode = false;
       mccActiveAccount = targetAccountName || entry.lastAccount || cached.rows?.[0]?.accountName || '';
@@ -6112,9 +6195,9 @@ initialDesktopSettings.then(s=>{
       const requestProfileKey = getMccProfileKey(requestProfileName);
       google.script.run.withSuccessHandler(res=>{
         if(!isLatestReq('mcc', token) || (opts.shouldApply && !opts.shouldApply())) return;
-        if(mccProfile !== cached || mccEditMode) return;
+        if(mccProfile !== cached || mccEditMode || editingCard('mccOut')) return;
         const payload = apiPayload(res);
-        if(!payload || payload.ok === false) return;
+        if(!payload || payload.ok === false){ setMccError('Не удалось обновить профиль. Показана сохранённая версия.'); return; }
         if(
           _mccPendingWrites > 0
           || requestWriteRevision !== _mccWriteRevision
@@ -6132,42 +6215,13 @@ initialDesktopSettings.then(s=>{
         mccProfile = payload;
         mccEditMode = false;
         renderMccProfile({ preserveScrollSnapshot: scrollSnap });
+      }).withFailureHandler(()=>{
+        if(isLatestReq('mcc',token)) toast('Нет связи · показана сохранённая версия');
       }).getMccProfile(requestProfileName);
       return;
     }
 
     openMccProfileByName(entry.profileName, {...opts,targetAccountName:targetAccountName || entry.lastAccount});
-  }
-
-  function renderMccProfileTabsSelect(){
-    const select = document.getElementById('mccProfileTabsSelect');
-    if(!select) return;
-    select.innerHTML = '';
-    if(!mccProfileTabs.length){
-      const opt = document.createElement('option');
-      opt.value = '';
-      opt.textContent = 'MCC вкладки';
-      select.appendChild(opt);
-      select.disabled = true;
-      updateMccProfileTabsVisibility();
-      return;
-    }
-    for(const entry of mccProfileTabs){
-      const opt = document.createElement('option');
-      opt.value = entry.key;
-      opt.textContent = entry.profileName;
-      select.appendChild(opt);
-    }
-    select.disabled = false;
-    if(mccActiveProfileKey) select.value = mccActiveProfileKey;
-    updateMccProfileTabsVisibility();
-  }
-
-  function updateMccProfileTabsVisibility(){
-    const box = document.getElementById('mccProfileTabsWrap');
-    if(!box) return;
-    box.classList.toggle('show', activePage === 'MCC' && mccProfileTabs.length > 0);
-    requestAnimationFrame(updateAppHeaderHeight);
   }
 
   function rememberMccActiveAccount(){
@@ -6205,7 +6259,6 @@ initialDesktopSettings.then(s=>{
     mccActiveProfileKey = key;
     cacheMccProfile(profile);
     persistMccProfileTabs();
-    renderMccProfileTabsSelect();
   }
 
   function canMigrateMccProfileIdentity_(oldKey, newKey, profile){
@@ -6230,11 +6283,12 @@ initialDesktopSettings.then(s=>{
       mccProfileTabMap.set(newKey, entry);
     }
     mccProfileCache.delete(oldKey);
+    snapshotRequest('forget','MCC',oldName);
+    saveSnapshot('MCC',profile);
     mccProfileCache.set(newKey, { profile, lastUsed:Date.now() });
     if(mccActiveProfileKey === oldKey) mccActiveProfileKey = newKey;
     persistMccProfileTabs();
     pruneMccProfileCache();
-    renderMccProfileTabsSelect();
     return true;
   }
 
@@ -6427,6 +6481,7 @@ initialDesktopSettings.then(s=>{
   function updateMccHeader(){
     const btnEdit = document.getElementById('mccBtnEdit');
     btnEdit.disabled = !mccProfile;
+    btnEdit.dataset.editing = String(mccEditMode);
     btnEdit.textContent = mccEditMode ? 'Готово' : 'Редактировать';
 
     updateMccActionButtons();

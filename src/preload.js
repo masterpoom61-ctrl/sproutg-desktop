@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('sproutg', {
     tabScope = settings?.tabScope || '';
     return settings;
   },
+  profileCache: (request) => ipcRenderer.invoke('sproutg:profile-cache', request, tabScope),
   getWorkSession: () => ipcRenderer.invoke('sproutg:get-work-session'),
   saveWorkSession: (snapshot) => ipcRenderer.send('sproutg:save-work-session', snapshot, tabScope),
   copyMcc3ds: () => ipcRenderer.invoke('sproutg:copy-mcc-3ds'),

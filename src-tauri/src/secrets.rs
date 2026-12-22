@@ -161,3 +161,96 @@ mod tests {
         assert_eq!(super::protect(&encrypted, false).unwrap(), bytes);
     }
 }
+
+// Only the local main view can request a snapshot for the current deployment.
+pub fn profile_cache(root: &std::path::Path, scope: &str, req: &V) -> Res<V> {
+    use crate::store;
+    use sha2::{Digest, Sha256};
+    use std::fs;
+    let page = s(&req["page"]);
+    let name = s(&req["name"]).trim();
+    if !matches!(page, "O1" | "MCC") || name.is_empty() || scope.is_empty() {
+        return Ok(V::Null);
+    }
+    let dir = root.join("profile-cache").join(page);
+    let id = json!([scope, page, name]);
+    let path = dir.join(format!("{:x}.json", Sha256::digest(id.to_string())));
+    match s(&req["action"]) {
+        "get" => {
+            if !path.is_file() {
+                return Ok(V::Null);
+            }
+            let data = store::read(&path)?;
+            let bytes = STANDARD
+                .decode(s(&data["body"]))
+                .map_err(|e| e.to_string())?;
+            let mut plain: V =
+                serde_json::from_slice(&protect(&bytes, false)?).map_err(|e| e.to_string())?;
+            if plain["id"] != id {
+                return Ok(V::Null);
+            }
+            Ok(plain["profile"].take())
+        }
+        "put" => {
+            let profile = &req["profile"];
+            if s(&profile["profileName"]).trim() != name
+                || !profile[if page == "O1" { "groups" } else { "rows" }].is_array()
+            {
+                return Ok(V::Null);
+            }
+            let plain = serde_json::to_vec(&json!({"id":id,"profile":profile}))
+                .map_err(|e| e.to_string())?;
+            if plain.len() > 4 * 1024 * 1024 {
+                return Ok(V::Null);
+            }
+            let body = STANDARD.encode(protect(&plain, true)?);
+            fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            let new_file = !path.exists();
+            store::atomic(&path, &json!({"body":body}))?;
+            if new_file {
+                let mut entries: Vec<_> = fs::read_dir(dir)
+                    .map_err(|e| e.to_string())?
+                    .flatten()
+                    .filter(|f| f.path().extension().is_some_and(|x| x == "json"))
+                    .filter_map(|f| Some((f.metadata().ok()?.modified().ok()?, f.path())))
+                    .collect();
+                entries.sort_unstable_by_key(|e| std::cmp::Reverse(e.0));
+                for (_, file) in entries.into_iter().skip(if page == "O1" { 60 } else { 30 }) {
+                    let _ = fs::remove_file(file);
+                }
+            }
+            Ok(json!(true))
+        }
+        "forget" => {
+            if path.exists() {
+                fs::remove_file(path).map_err(|e| e.to_string())?;
+            }
+            Ok(V::Null)
+        }
+        _ => Ok(V::Null),
+    }
+}
+
+#[test]
+fn scoped_profile_snapshot() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut req = json!({"name":"Alpha BG","page":"O1","action":"put","profile":{"profileName":"Alpha BG","groups":[{"value":"secret-marker"}]}});
+    let run = |scope: &str, r: &V| profile_cache(temp.path(), scope, r).unwrap();
+    assert_eq!(run("sheet-a", &req), true);
+    let file = std::fs::read_dir(temp.path().join("profile-cache/O1"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    assert!(!std::fs::read_to_string(file)
+        .unwrap()
+        .contains("secret-marker"));
+    req["action"] = json!("get");
+    assert!(run("sheet-b", &req).is_null());
+    assert_eq!(run("sheet-a", &req), req["profile"]);
+    req["action"] = json!("forget");
+    run("sheet-a", &req);
+    req["action"] = json!("get");
+    assert!(run("sheet-a", &req).is_null());
+}

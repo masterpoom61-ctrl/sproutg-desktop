@@ -11,6 +11,13 @@ window.google={script:{get run(){
           return result;
         });
         ok({ok:true,data:{results}});
+      }else if(action==='o1.groupDateList'){
+        ok({ok:true,data:{items:[{row:52,profileName:'Two BY'},{row:51,profileName:'One BG'}]}});
+      }else if((action==='o1.profileByName' && p.profileName==='Card BG') || (action==='o1.profileByRow' && p.row===45)){
+        const refresh=action==='o1.profileByRow';
+        setTimeout(()=>ok({ok:true,data:{row:45,profileName:'Card BG',groups:[{name:'Аккаунт',fields:[
+          {col:'X',label:'Gmail',value:refresh?'updated':'cached'}
+        ]}]}}),refresh?800:0);
       }else if(action==='o1.profileByName' && p.profileName==='Layout O1'){
         ok({ok:true,data:{row:42,profileName:p.profileName,groups:[{name:'Аккаунт',fields:[
           {col:'O',label:'Дата',isDateField:true,value:''},
@@ -27,6 +34,10 @@ window.google={script:{get run(){
         ok({ok:true,data:{complete:results.every(Boolean),results}});
       }else ok({ok:true,version:'3.0.0',data:{items:[],name:action,profile:p.profileName||'',rows:[],pools:{},fields:[],accounts:[]}});
     },
-    apiBatch(calls){ok({ok:true,data:calls.map(c=>({id:c.id,result:{ok:true,data:{name:c.action}}}))})}
+    apiBatch(calls){
+      ok({ok:true,data:calls.map(c=>({id:c.id,result:{ok:true,data:c.action==='o1.profileByRow'
+        ? {row:c.payload.row,profileName:c.payload.identity.profileName,groups:[]}
+        : {name:c.action}}}))});
+    }
   }
 }}};

@@ -79,13 +79,16 @@
 
           <div class="fhRight">
             <div class="profilePill" id="profilePill" title="Копировать название профиля">—</div>
-            <div class="banText" id="banText" style="display:none;"></div>
-            <div class="deletedText" id="deletedText" style="display:none;"></div>
+            <button type="button" class="historyToggle" id="o1History" title="История O1" aria-label="История O1" aria-expanded="false" aria-controls="profileHistory">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2.5 7M3 5v6h6M12 7v5l3 2"/></svg>
+            </button>
             <button id="btnEdit" class="btn btnPrimary" data-app-action="toggleEdit" disabled>Редактировать</button>
           </div>
         </div>
 
         <div class="navLine">
+            <div class="banText" id="banText" style="display:none;"></div>
+            <div class="deletedText" id="deletedText" style="display:none;"></div>
           <div class="navStage" id="navStage" style="display:none;">
             Открыто из: <b id="navStageText">—</b>
           </div>
@@ -205,9 +208,9 @@
 
           <div class="fhRight">
             <div class="profilePill" id="mccProfilePill" title="Копировать название профиля">—</div>
-            <div id="mccProfileTabsWrap" class="mccHeaderSelectWrap">
-              <select id="mccProfileTabsSelect" class="mccProfileTabsSelect" aria-label="MCC вкладки профилей"></select>
-            </div>
+            <button type="button" class="historyToggle" id="mccProfileTabsSelect" title="История MCC" aria-label="История MCC" aria-expanded="false" aria-controls="profileHistory">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2.5 7M3 5v6h6M12 7v5l3 2"/></svg>
+            </button>
             <button id="mccBtnEdit" class="btn btnPrimary" data-app-action="toggleMccEdit" disabled>Редактировать</button>
           </div>
         </div>
@@ -406,6 +409,8 @@
   <script src="./core/workSession.js"></script>
   <script src="./core/expense.js"></script>
   <script src="./core/api.js"></script>
+  <div id="profileHistory" popover="auto"></div>
+  <script src="./core/history.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>

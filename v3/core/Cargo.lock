@@ -393,7 +393,7 @@ checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
 
 [[package]]
 name = "sproutg-core"
-version = "3.1.5"
+version = "3.1.6"
 dependencies = [
  "serde_json",
  "sha2",
@@ -401,7 +401,7 @@ dependencies = [
 
 [[package]]
 name = "sproutg-native"
-version = "3.1.5"
+version = "3.1.6"
 dependencies = [
  "napi",
  "napi-build",

@@ -41,11 +41,33 @@
     return checks;
   }
   async function checkO1(){
+    await send({testWidth:522});
+    await window.sproutg.setSetting({zoom:1,fontScale:1});
+    await wait(180);
     document.querySelector('#pageSelector [data-app-value="O1"]').click();
     document.querySelector('#fixedHeaderO1 .sheetToggle').click();
     assert(document.querySelector('#pageMcc.active'),'switch to MCC');
     document.querySelector('#fixedHeaderMcc .sheetToggle').click();
     assert(document.querySelector('#pageO1.active'),'switch to O1');
+    const button=document.getElementById('o1History');
+    const edit=document.getElementById('btnEdit').getBoundingClientRect();
+    const toggle=document.querySelector('#fixedHeaderO1 .sheetToggle').getBoundingClientRect();
+    assert(Math.abs(edit.top-toggle.top)<5 && edit.right<=innerWidth,'O1 header row');
+    document.getElementById('profile').value='Card BG';
+    document.querySelector('[data-app-action="search"]').click();
+    const marker=()=>document.querySelector('#out [data-col="X"]')?.textContent;
+    for(let i=0;i<60 && marker()!=='cached';i++)await wait(60);
+    assert(marker()==='cached','history source');
+    await wait(300);
+    document.querySelector('#tabsBar .tabClose').click();
+    button.click();
+    const item=document.querySelector('#profileHistory:popover-open button');
+    assert(item?.querySelector('.historyCode')?.textContent==='BG' && item.querySelector('time'),'history badge');
+    item.click();
+    for(let i=0;i<30 && marker()!=='cached';i++)await wait(20);
+    assert(marker()==='cached','O1 disk cache');
+    for(let i=0;i<60 && marker()!=='updated';i++)await wait(50);
+    assert(marker()==='updated','O1 refreshed');
     document.getElementById('profile').value='Layout O1';
     document.querySelector('[data-app-action="search"]').click();
     const field=col=>document.querySelector('#out [data-col="'+col+'"]');
@@ -74,6 +96,23 @@
     document.getElementById('btnEdit').click();
     assert(field('Y').value==='001234567','retain number after blur');
     document.getElementById('btnEdit').click();
+    document.getElementById('fltDate').value='2026-12-22';
+    document.querySelector('[data-app-action="runFilter"]').click();
+    const open='#fltList .workGroupActions button';
+    for(let i=0;i<60 && !document.querySelector(open);i++)await wait(50);
+    assert(document.querySelector(open),'group filter');
+    document.querySelector(open).click();
+    const tabNames=()=>Array.from(document.querySelectorAll('#tabsBar .tabPill span[title]'),el=>el.title).join(',');
+    await wait(600);
+    assert(tabNames()==='One BG,Two BY','group source '+tabNames());
+    document.querySelector('#tabsBar .tabClose').click();
+    button.click();
+    const group=document.querySelector('#profileHistory .historyList:last-child button');
+    assert(group?.textContent.includes('Ads Видео'),'group history');
+    group.click();
+    assert(tabNames()==='One BG,Two BY','group order '+tabNames());
+    await wait(500);
+    assert(tabNames()==='One BG,Two BY','group after refresh');
     document.getElementById('btnHome').click();
   }
   async function checkMccNavigation(api) {
@@ -84,6 +123,12 @@
     document.querySelector('[data-app-action="mccSearch"]').click();
     for(let i=0;i<80 && !document.getElementById('mcc-verification-29');i++)await wait(60);
     assert(document.getElementById('mcc-verification-29'),'MCC layout fixture '+document.getElementById('mccErr').innerText);
+    document.getElementById('mccProfileTabsSelect').click();
+    const recent=document.querySelector('#profileHistory:popover-open button');
+    assert(recent?.textContent.startsWith('Layout 30'),'MCC history');
+    recent.click();
+    assert(document.getElementById('mcc-verification-29'),'MCC cached');
+    await wait(650);
     const tabs='#mccAccountTabs .tabPill';
     const results=[];
     async function jump(selector,target,name) {
@@ -138,7 +183,7 @@
       return send({ok:true,page:location.pathname,placement:true});
     }
     const a=window.sproutg;
-    assert(document.getElementById('homeVersion').textContent==='v3.1.5','version');
+    assert(document.getElementById('homeVersion').textContent==='v3.1.6','version');
     assert(document.querySelectorAll('#pageSelector .sectionLink').length===3,'home');
     assert(document.querySelectorAll('#pageMcc .filtersGrid').length===0,'filters');
     assert(!document.querySelector('[onclick]'),'inline click handler');

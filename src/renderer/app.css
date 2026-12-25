@@ -2662,3 +2662,10 @@ html[data-text-scale="on"] :where(.toast,.accountDeleteBtn,.namePill){font-size:
   .topbar__left{gap:0;}
   .topbar .bridgeBadge{font-size:10px;padding-inline:1px;}
 }
+
+#btnSettings[data-update]{position:relative}
+#btnSettings[data-update]::after{content:'';position:absolute;inset:1px 1px auto auto;width:7px;height:7px;border-radius:50%;background:#21c45d}
+#newReleaseNotice{display:flex;align-items:center;gap:6px;max-width:calc(100vw - 24px);flex-wrap:wrap;cursor:default}
+#newReleaseNotice b{flex:1;min-width:100px}
+#newReleaseNotice button{border:1px solid var(--border);border-radius:8px;color:inherit;background:var(--btn);font:inherit;padding:5px 8px;cursor:pointer}
+#newReleaseNotice button:hover{background:var(--btnH)}

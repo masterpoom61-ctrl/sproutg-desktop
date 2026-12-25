@@ -102,7 +102,8 @@ impl Desktop {
 fn read_action(name: &str) -> bool {
     matches!(
         name,
-        "pack.catalog"
+        "pack.pending"
+            | "pack.catalog"
             | "pack.read"
             | "meta.config"
             | "dropdown.maps"
@@ -133,9 +134,9 @@ async fn api(app: &AppHandle, op: &str, args: &V) -> V {
         && !d.cloud.status()["bridgeVersion"]
             .as_str()
             .and_then(|v| semver::Version::parse(v).ok())
-            .is_some_and(|v| v >= semver::Version::new(3, 2, 0))
+            .is_some_and(|v| v >= semver::Version::new(3, 2, 1))
     {
-        return err("PACK_BACKEND", "Для заготовок подключите SproutG.Web 3.2.0");
+        return err("PACK_BACKEND", "Для заготовок подключите SproutG.Web 3.2.1");
     }
     let legacy = op == "legacy-call";
     let batch = op == "api-batch";

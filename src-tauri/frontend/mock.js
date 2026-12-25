@@ -2,19 +2,21 @@
 const cells=new Map();
 const packs=new Map();
 function mockPack(action,p){
+  if(action==='pack.pending')return {rows:[...packs.values()].flat().filter(row=>!row.D).map(({row,name,geo,D,E,F})=>({row,name,geo,D,E,F}))};
   if(action==='pack.catalog')return {stats:['AZ','ME','MN','KG','HU'].map(geo=>({geo,count:4,number:2,second:1,banned:1}))};
   if(action==='pack.create' && !packs.has(p.id)){
     packs.set(p.id,Array.from({length:p.geo.length*p.repeat},(_,i)=>{
       const geo=p.geo[i%p.geo.length];
-      return {row:i+5,name:'abc'+String(i+1).padStart(3,'0')+geo,geo,D:'',F:'',R:'',S:''};
+      return {row:i+5,name:'abc'+String(i+1).padStart(3,'0')+geo,geo,W:Math.floor(i/p.geo.length)%2?'F':'M',E:'1920×1080',D:'',F:'',R:'',S:''};
     }));
   }
-  const rows=packs.get(p.id)||[];
+  const rows=p.direct?[...packs.values()].flat():packs.get(p.id)||[];
   if(action==='pack.mark'){
     const found=rows.find(r=>r.name===p.name);
     if(found && !found.D)found.D='25.12.2026';
   }
-  return action==='pack.read'?{rows}:{saved:true};
+  if(action==='pack.create')return {names:rows.map(r=>r.name)};
+  return action==='pack.read'?{rows}:{saved:true,credited:true};
 }
 window.google={script:{get run(){
   let ok;

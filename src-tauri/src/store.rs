@@ -226,6 +226,30 @@ impl Profile {
             &json!({"schema":2,"endpoint":self.endpoint(),"snapshot":clean}),
         )
     }
+    pub fn pack_activity(&mut self, event: &str, kind: &str, count: usize) -> Res<bool> {
+        let digest = checksum(event);
+        if count == 0 || self.data["packEvents"][&digest] == true {
+            return Ok(false);
+        }
+        let now = Local::now();
+        let day = now.format("%Y-%m-%d").to_string();
+        let slot = (now.hour() * 60 + now.minute()) / 20;
+        let result = core_call(
+            "score",
+            json!({
+                "payload":{"kind":"extra-work","workType":kind,"deltaClicks":count,"deltaPoints":0},
+                "day":day,"slot":slot,"work":self.data["points"]["workDays"][&day]
+            }),
+        );
+        if !result["work"].is_object() {
+            return Err("Нет данных для статистики".into());
+        }
+        self.change(|db| {
+            db["points"]["workDays"][&day] = result["work"].clone();
+            db["packEvents"][digest] = json!(true);
+        })?;
+        Ok(true)
+    }
     pub fn score(&mut self, payload: &V) -> Res<Option<(V, V)>> {
         let ts = payload["ts"].as_u64().unwrap_or_else(now);
         let when = Local
@@ -280,6 +304,33 @@ mod tests {
         ] {
             assert!(normalize_url(&invalid).is_none());
         }
+    }
+    #[test]
+    fn pack_counts_only_confirmed_profiles_without_points() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir_all(&root).unwrap();
+        let mut profile = super::Profile::open(&root).unwrap();
+        let prior = profile.data["points"]["days"].clone();
+        assert!(profile
+            .pack_activity("create-alpha", "Заготовки O1", 32)
+            .unwrap());
+        assert!(!profile
+            .pack_activity("create-alpha", "Заготовки O1", 32)
+            .unwrap());
+        drop(profile);
+        let mut profile = super::Profile::open(&root).unwrap();
+        assert!(!profile
+            .pack_activity("create-alpha", "Заготовки O1", 32)
+            .unwrap());
+        assert!(profile
+            .pack_activity("mark-alpha", "Заготовки Octo", 1)
+            .unwrap());
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let work = &profile.data["points"]["workDays"][today];
+        assert_eq!(work["byType"]["Заготовки O1"].as_f64(), Some(32.));
+        assert_eq!(work["byType"]["Заготовки Octo"].as_f64(), Some(1.));
+        assert_eq!(profile.data["points"]["days"], prior);
+        std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn preserve_profile_and_isolate_navigation() {

@@ -332,16 +332,7 @@ impl Updater {
                 }
                 let latest = find(false).await?;
                 let version = latest.as_ref().map(|r| r.version.to_string());
-                let new = version.is_some() && self.state()["availableVersion"] != json!(version);
                 *self.available.lock().unwrap() = latest;
-                if new {
-                    ui::send(
-                        app,
-                        "main",
-                        "notice",
-                        &json!({"type":"update","title":"Доступно обновление SproutG","body":format!("Версия {} доступна в настройках.",version.as_deref().unwrap_or_default())}),
-                    );
-                }
                 Ok(self.set(app,json!({"status":if version.is_some(){"available"}else{"not-available"},"availableVersion":version})))
             }
             "download-update" => {
@@ -393,9 +384,10 @@ impl Updater {
                     return self.state();
                 }
                 let downloaded = self.staged.lock().unwrap().is_some();
+                let retry = op == "download-update" && self.available.lock().unwrap().is_some();
                 self.set(
                     app,
-                    json!({"ok":false,"status":"error","error":e,"downloaded":downloaded}),
+                    json!({"ok":false,"status":"error","error":e,"downloaded":downloaded,"retryDownload":retry}),
                 )
             }
         }

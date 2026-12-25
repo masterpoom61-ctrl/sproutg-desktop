@@ -118,6 +118,18 @@ let updateStateUi = { status:'idle' };
 // чтобы раздел "История обновлений" в настройках всегда был актуален для пользователей.
 const RELEASE_HISTORY = [
   {
+    version: '3.2.1',
+    date: '2026-12-25',
+    changes: [
+      'Новая заготовка повторяет последний пак. Выбирайте оформление нового GEO, сравнивайте проценты по цвету и вставляйте сразу несколько строк ФИО.',
+      'В данных видны пол и готовность по GEO. Прокси с логином и паролем проверяются через SOCKS5.',
+      'Кнопка «Сразу в Octo» открывает профили без даты в D. В списке можно скопировать прокси и увидеть разрешение экрана.',
+      'Статистика отдельно учитывает строки заготовок и профили Octo без начисления баллов.',
+      'Уведомление о новой версии открывает настройки. Подсветка показывает доступный шаг обновления.',
+      'Для новых возможностей заготовки обновите SproutG.Web до версии 3.2.1.'
+    ]
+  },
+  {
     version: '3.2.0',
     date: '2026-12-25',
     changes: [
@@ -868,20 +880,22 @@ function renderUpdateState(state = {}) {
     downloaded: `Обновление ${availableVersion} загружено и готово к установке`,
     'not-available': `Установлена последняя версия: ${installedVersion}`,
     error: 'Ошибка обновления',
-    idle: 'Проверка и установка обновлений только вручную.'
+    idle: 'Проверяем обновления автоматически каждые пять минут.'
   };
   updateStatus.textContent = String(state.message || fallback[state.status] || fallback.idle).trim() +
     (state.error ? `\n${String(state.error).trim()}` : '');
 
   const isChecking = state.status === 'checking';
   const isDownloading = state.status === 'downloading';
-  const isAvailable = state.status === 'available';
-  const isDownloaded = state.status === 'downloaded' || state.downloaded;
   const isRollback = String(state.status || '').startsWith('rollback-');
-
-  btnCheckUpdate.disabled = isChecking || isDownloading || isRollback;
-  btnDownloadUpdate.disabled = !isAvailable || isChecking || isDownloading || isRollback;
-  btnInstallUpdate.disabled = !isDownloaded || isRollback;
+  const busy = isChecking || isDownloading || isRollback || state.status === 'installing';
+  const downloaded = state.status === 'downloaded' || state.downloaded;
+  const active = downloaded ? btnInstallUpdate :
+    state.status === 'available' || state.retryDownload ? btnDownloadUpdate : btnCheckUpdate;
+  for (const control of [btnCheckUpdate,btnDownloadUpdate,btnInstallUpdate]) {
+    control.disabled = busy || control!==active;
+    control.classList.toggle('updateNext',!control.disabled);
+  }
   if (btnRollbackUpdate) btnRollbackUpdate.disabled = !rollbackInfoState.available || isChecking || isDownloading || isRollback;
 
   const percent = Math.round(Number(state.progress?.percent || 0));
@@ -1205,23 +1219,25 @@ btnLogout.addEventListener('click', async () => {
 
 btnChangeUrl.addEventListener('click', () => window.sproutgSettings.openUrl());
 
-btnCheckUpdate.addEventListener('click', async () => {
-  btnCheckUpdate.disabled = true;
-  try { renderUpdateState(await window.sproutgSettings.checkForUpdates()); }
-  finally { btnCheckUpdate.disabled = false; }
-});
-
-btnDownloadUpdate.addEventListener('click', async () => {
-  btnDownloadUpdate.disabled = true;
-  try { renderUpdateState(await window.sproutgSettings.downloadUpdate()); }
-  finally { btnDownloadUpdate.disabled = false; }
-});
-
-btnInstallUpdate.addEventListener('click', async () => {
-  btnInstallUpdate.disabled = true;
-  try { renderUpdateState(await window.sproutgSettings.installUpdate()); }
-  finally { btnInstallUpdate.disabled = false; }
-});
+for (const [control,op] of [
+  [btnCheckUpdate,'checkForUpdates'],
+  [btnDownloadUpdate,'downloadUpdate'],
+  [btnInstallUpdate,'installUpdate']
+]){
+  control.addEventListener('click',async()=>{
+    if(control.disabled)return;
+    const before=updateStateUi;
+    control.disabled=true;
+    control.classList.remove('updateNext');
+    try{
+      const data=await window.sproutgSettings[op]();
+      if(data?.status)renderUpdateState(data);
+      else if(data?.ok!==true)renderUpdateState(before);
+    }catch(error){
+      renderUpdateState({...before,error:String(error?.message || error)});
+    }
+  });
+}
 
 btnRollbackUpdate?.addEventListener('click', async () => {
   btnRollbackUpdate.disabled = true;

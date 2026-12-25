@@ -12,7 +12,7 @@ button:hover:enabled{background:var(--btnH)}
 button:disabled,select:disabled,input:disabled{opacity:.52;cursor:default}
 button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 button[aria-selected=true],button.chosen,.primary{background:color-mix(in srgb,var(--accent) 18%,var(--btn));border-color:var(--accent);font-weight:600}
-header button,.tiny{padding:1px;width:28px;flex:none;font-size:1.12em}
+header button:not(#direct),.tiny{padding:1px;width:28px;flex:none;font-size:1.12em}
 nav{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}
 progress{display:block;width:100%;height:4px;border:none;appearance:none}
 progress::-webkit-progress-bar{background:var(--btn);border-radius:3px}
@@ -69,3 +69,60 @@ svg{width:14px;height:14px;vertical-align:middle;fill:none;stroke:currentColor;s
  footer{gap:3px}
  #next{max-width:62%}
 }
+
+[hidden]{display:none!important}
+#direct{flex:none;padding:4px 8px;font-size:.88em}
+.paint:not(:empty),.octoBar,.who,.tabs button{display:flex;align-items:center;gap:6px;min-width:0}
+.paint:not(:empty){padding:4px 0 8px;flex-wrap:wrap}
+.paint input{height:30px;width:42px;padding:2px;cursor:pointer}
+.catalog .rate{border-radius:5px;padding:4px 0}
+.rate[style]{background:color-mix(in srgb,var(--tone) 23%,transparent);color:color-mix(in srgb,var(--tone) 70%,#fff);font-weight:700}
+html[data-theme^=light] .rate[style]{color:color-mix(in srgb,var(--tone) 54%,#121a26)}
+.tabs{align-items:flex-start}
+.tabs [data-counter]{display:inline-flex;align-items:center;padding:3px 6px;font-size:.94em;gap:5px}
+.tabs [data-fill=empty]{border-bottom:3px solid #e86a65}
+.tabs [data-fill=partial]{border-bottom:3px solid #e7ae4b}
+.tabs [data-fill=done]{border-bottom:3px solid #2cb770}
+.tabs [data-fill=done]::after{content:"✓";font-weight:700}
+.tabs [data-counter].chosen{outline:2px solid var(--text);outline-offset:-1px}
+.editor{margin-left:auto;align-self:flex-start;position:sticky;top:0;background:var(--panel)}
+.who{gap:4px}
+.sex{display:inline-grid;place-items:center;min-width:1.55em;height:1.55em;border-radius:6px;font-weight:700;font-size:.88em}
+.sex[data-sex=M]{background:#c9e6ff;color:#154e93}
+.sex[data-sex=F]{background:#ffd4e9;color:#9e205b}
+.octoBar{flex-wrap:wrap;padding:4px 0 9px}
+.octoBar input{width:5.7em}
+.interval{flex:1;min-width:85px;overflow-wrap:anywhere}
+.resolution{font-variant-numeric:tabular-nums;color:var(--muted);font-size:.91em;overflow-wrap:anywhere}
+.copyProxy{flex:1;min-width:9em}
+.listRow .field{flex-basis:100%}
+.listRow .field[hidden]{display:none}
+@media(max-width:440px){
+  header{flex-wrap:wrap;gap:4px}
+  header strong{font-size:1em}
+  #summary{flex:none;margin-right:auto}
+  #direct{padding-inline:4px}
+  .entry .who{width:100%}
+  .entry .who .profile{flex:1}
+}
+@media(max-width:300px){
+  #direct{order:6;width:100%}
+  .listRow .copyProxy{flex-basis:100%}
+  .octoBar input{width:4.7em;font-size:.9em}
+  .octoBar .interval{order:5;flex-basis:100%}
+  .entry,.listRow{padding-inline:2px}
+}
+
+@container stage (max-width:510px){
+ .listRow .copyProxy{flex-basis:100%}
+}
+.controls button{overflow-wrap:anywhere}
+header #direct{padding-inline:6px;max-width:100%}
+.field[hidden]{display:none!important}
+
+.tabs,.octoBar{position:sticky;top:0;z-index:2;background:var(--panel);border-radius:8px}
+.tabs .editor,.octoBar .editor{position:static}
+.editor svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.who .profile{overflow-wrap:anywhere;white-space:normal}
+.listRow .copyProxy:enabled{overflow-wrap:anywhere}
+@media(max-height:400px){.tabs,.octoBar{position:static}}

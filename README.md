@@ -1,6 +1,6 @@
-# SproutG 3.2.0
+# SproutG 3.2.1
 
-«Заготовка» в верхней панели открывает конструктор паков O1, заполнение по GEO и список ручного создания в Octo. Для модуля требуется SproutG.Web 3.2.0 с включённым сервисом Google Sheets. Обновите существующее развёртывание закрытым комплектом сервера. Настройки подключения сохраняются.
+«Заготовка» в верхней панели открывает конструктор паков O1, заполнение по GEO и список ручного создания в Octo. Для модуля требуется SproutG.Web 3.2.1 с включённым сервисом Google Sheets. Обновите существующее развёртывание закрытым комплектом сервера. Настройки подключения сохраняются.
 
 SproutG is a Windows x64 desktop client built with [Tauri 2 and Rust](src-tauri/README.md). Local HTML, CSS and JavaScript are embedded in SproutG.exe and displayed by the system WebView2 runtime. Rust manages windows, local data, the [durable write queue](v3/core/src/lib.rs) and GitHub updates. A separate Google session connects to the configured Apps Script deployment.
 
@@ -75,7 +75,7 @@ On a clean installation, enter the Apps Script Web App deployment URL or ID. A W
 ```bash
 npm run dist:win -- --publish never
 npm run check:update
-node scripts/validate-release.js --dir dist --tag v3.2.0
+node scripts/validate-release.js --dir dist --tag v3.2.1
 ```
 
 ## Release With GitHub Auto-Update

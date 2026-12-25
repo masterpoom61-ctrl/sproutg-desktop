@@ -14,6 +14,8 @@ const stub = () => ({
   rows:[], filter:'', stats:[], creating:false
 });
 let pack, scope, bridge, reading=false, ready=false, frozen=false;
+let editing=false, selectedGeo='', direct=null;
+const activeRows=()=>direct?.rows || pack.rows;
 let cacheTail = Promise.resolve();
 let diskError = '';
 let refreshTimer, checkCount=0;
@@ -60,12 +62,26 @@ async function request(action,data={}){
   if(!response?.ok) throw Error(response?.error || 'Нет ответа Google');
   return response.data;
 }
-function current(row){return row && pack.rows.includes(row);}
+function current(row){return row && activeRows().includes(row);}
 function complete(row){return fields.every(col=>row[col]?.trim());}
 function queueBusy(){return bridge?.writeQueue?.pending>0;}
-function pending(){return pack.creating || pack.rows.some(row=>row.marking || row.waiting);}
+function pending(){return pack.creating || activeRows().some(row=>row.marking || row.waiting);}
 function valid(){return pack.geo.every(g=>/^[A-Z]{2}$/.test(g)) && Number.isInteger(pack.repeat) && pack.repeat>0 && pack.repeat<=100;}
 function progress(){
+  $('direct').hidden=!!direct;
+  $('direct').disabled=frozen || reading || pack.creating || pending();
+  $('steps').hidden=!!direct;
+  if(direct){
+    const count=direct.rows.length;
+    const bar=document.querySelector('progress');
+    bar.max=count || 1;
+    bar.value=count;
+    $('summary').textContent=count+' без даты';
+    next.textContent='К заготовке';
+    next.disabled=frozen || reading || pending();
+    $('refresh').disabled=reading;
+    return;
+  }
   const count=pack.rows.length;
   const design=pack.step===1;
   const done=design ? pack.geo.filter(Boolean).length :
@@ -86,13 +102,18 @@ function progress(){
   $('refresh').disabled=reading;
   document.querySelectorAll('[data-counter]').forEach(b=>{
     const rows=pack.rows.filter(r=>r.geo===b.dataset.counter);
-    b.textContent=b.dataset.counter+' '+rows.filter(complete).length+'/'+rows.length;
+    const count=rows.filter(complete).length;
+    b.dataset.fill=count===0?'empty':count===rows.length?'done':'partial';
+    b.replaceChildren(tag(b.dataset.counter),node('span','',count+' / '+rows.length));
   });
 }
 function render(){
   const y=stage.scrollTop;
   stage.replaceChildren();
-  if (pack.step===1) builder();
+  $('steps').style.display=direct?'none':'';
+  stage.classList.toggle('editing',editing);
+  if(direct)octo();
+  else if(pack.step===1)builder();
   else if(pack.step===2) details();
   else octo();
   progress();
@@ -103,7 +124,21 @@ function change(fn){
   render();
   return save();
 }
+function repeatLast(){
+  pack={...stub(),geo:[...pack.geo],repeat:pack.repeat,stats:pack.stats,styles:{...pack.styles}};
+  checks.clear();
+  ready=true;
+  render();
+  return save();
+}
 function choose(geo){
+  if(pack.creating || pack.rows.length)return;
+  if(!pack.stats.some(item=>item.geo===geo) && !pack.styles[geo]){
+    selectedGeo=geo;
+    render();
+    $('newColor')?.focus();
+    return;
+  }
   if(pack.geo.filter((g,i)=>i!==pack.slot && g===geo).length>=2){
     message('В паке уже есть два '+geo,true);
     return;
@@ -118,16 +153,26 @@ function choose(geo){
 function tag(geo){
   const span=node('span','tag',geo || '＋');
   if(geo){
-    const color=pack.stats.find(item=>item.geo===geo)?.color;
+    const info=pack.stats.find(item=>item.geo===geo);
+    const color=info?.color || pack.styles[geo];
     if(/^#[0-9a-f]{6}$/i.test(color)){
       const [r,g,b]=color.slice(1).match(/../g).map(x=>parseInt(x,16));
       span.style.background=color;
-      span.style.color=r*299+g*587+b*114>146000?'#172033':'#fff';
+      span.style.color=info?.font || (r*299+g*587+b*114>146000?'#172033':'#fff');
     }
   }
   return span;
 }
 function pct(n,total){return total ? Math.round(n*100/total)+'%' : '—';}
+function rate(value,base,positive){
+  const cell=node('span','rate',pct(value,base));
+  if(base){
+    const ratio=Math.max(0,Math.min(1,value/base));
+    const hue=Math.round((positive?ratio:1-ratio)*135);
+    cell.style.setProperty('--tone','hsl('+hue+' 78% 47%)');
+  }
+  return cell;
+}
 function builder(){
   const locked=pack.creating || pack.rows.length>0;
   const controls=node('div','controls');
@@ -152,6 +197,7 @@ function builder(){
   };
   times.append(input);
   controls.append(sizes,times,node('span','muted',pack.geo.length*pack.repeat+' строк'));
+  if(pack.rows.length && !pending())controls.append(button('Повторить пак','Новая заготовка по этому шаблону',repeatLast));
   stage.append(controls);
   const grid=node('div','builder'), slots=node('div','slots'), right=node('div');
   grid.append(slots,right);
@@ -175,8 +221,30 @@ function builder(){
   const search=node('input','search');
   Object.assign(search,{placeholder:'Поиск или новый GEO · Enter',maxLength:2,disabled:locked,id:'geo'});
   const catalog=node('div','catalog');
+  const paint=node('div','paint');
+  function configure(geo){
+    if(locked)return;
+    const value=node('input');
+    Object.assign(value,{type:'color',id:'newColor',value:pack.styles[geo] || '#cfe4ff',title:'Заливка '+geo});
+    const sample=node('span','tag',geo);
+    const preview=()=>{
+      sample.style.background=value.value;
+      const [r,g,b]=value.value.slice(1).match(/../g).map(v=>parseInt(v,16));
+      sample.style.color=r*299+g*587+b*114>146000?'#172033':'#fff';
+    };
+    value.oninput=preview;
+    preview();
+    paint.replaceChildren(sample,value,button('Добавить','Сохранить цвет '+geo,()=>{
+      pack.styles[geo]=value.value;
+      selectedGeo='';
+      return choose(geo);
+    }),button('×','Отмена',()=>{selectedGeo='';paint.replaceChildren();},'tiny'));
+  }
+  if(selectedGeo)configure(selectedGeo);
   function filter(){
     const query=search.value.toUpperCase();
+    if(/^[A-Z]{2}$/.test(query) && !pack.stats.some(g=>g.geo===query))configure(query);
+    else if(query || !selectedGeo)paint.replaceChildren();
     catalog.replaceChildren();
     const titles=node('div','geo muted');
     for(const key of ['GEO','Всего','Номер','С 2','Бан']) titles.append(node('span','',key));
@@ -188,8 +256,8 @@ function builder(){
       const b=button('',geo+' · Номер '+number+' · С 2 '+second+' · CL '+banned,()=>choose(geo),'geo');
       b.disabled=locked || pack.geo.filter(g=>g===geo).length>=2 && pack.geo[pack.slot]!==geo;
       b.append(tag(geo));
-      for(const value of [count,pct(number,number+second),pct(second,number+second),pct(banned,number)])
-        b.append(node('span','',value));
+      b.append(node('span','',count),rate(number,number+second,true),
+        rate(second,number+second,false),rate(banned,number,false));
       catalog.append(b);
     }
   }
@@ -198,7 +266,7 @@ function builder(){
     if(e.key==='Enter' && /^[a-z]{2}$/i.test(search.value)) run(()=>choose(search.value.toUpperCase()));
   };
   filter();
-  right.append(search,catalog);
+  right.append(search,paint,catalog);
   stage.append(grid,node('div','hint',pack.geo.map(g=>g||'·').join(' → ')+'  × '+pack.repeat+'  ·  M / F'));
 }
 function updateCheck(name){
@@ -208,7 +276,7 @@ function updateCheck(name){
     el.classList.remove('good','bad','muted');
     el.classList.add(check?.tone || 'muted');
     el.title=check?.message || 'Нет данных';
-    if(el.matches('button'))el.textContent=check?.symbol || '↻';
+    if(!el.dataset.copy && el.matches('button'))el.textContent=check?.symbol || '↻';
   }
 }
 function check(row){
@@ -222,7 +290,7 @@ function check(row){
 function pump(){
   while(checkCount<4 && checkQueue.length){
     const {row,item,value}=checkQueue.shift();
-    if(item!==checks.get(row.name) || value!==row.F)continue;
+    if(item!==checks.get(row.name) || value!==row.F || !current(row))continue;
     checkCount++;
     api.proxy(value).then(result=>{
       if(item!==checks.get(row.name) || value!==row.F)return;
@@ -241,16 +309,10 @@ function field(row,key){
   const line=node('div','field');
   const input=node('input');
   const label={F:'Прокси',R:'ФИО · R',S:'ФИО · S'}[key];
-  Object.assign(input,{placeholder:label,value:row[key],readOnly:Boolean(row[key]),spellcheck:false,autocomplete:'off'});
+  Object.assign(input,{placeholder:label,value:row[key],readOnly:Boolean(row[key]) && !editing,spellcheck:false,autocomplete:'off'});
   input.setAttribute('aria-label',row.name+' '+label);
   input.dataset.col=key;
   const retry=button('↻','Проверить',()=>check(row),'tiny');
-  const edit=button('','Редактировать '+label,()=>{
-    input.readOnly=false;
-    input.focus();
-    input.select();
-  },'tiny');
-  edit.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16 13-13 4 4L8 20l-5 1zM14 6l4 4"/></svg>';
   function inputValue(){
     row[key]=input.value;
     row.dirty[key]=true;
@@ -263,7 +325,10 @@ function field(row,key){
   input.onpaste=e=>{
     e.preventDefault();
     const text=e.clipboardData.getData('text/plain').replace(/[\r\n]+$/,'');
-    if(/[\r\n]/.test(text))return message('Вставьте одну строку',true);
+    if(/[\r\n]/.test(text)){
+      if(key!=='R' && key!=='S')return message('Вставьте один прокси',true);
+      return run(()=>pasteNames(row,key,text));
+    }
     const parts=text.split('\t');
     if(parts.length>1 && (key!=='R' || parts.length!==2))return message('Вставьте пару в R',true);
     input.value=parts[0].trim();
@@ -272,16 +337,16 @@ function field(row,key){
       row.dirty.S=true;
       const sibling=line.parentElement.querySelector('[data-col=S]');
       sibling.value=row.S;
-      sibling.readOnly=!!row.S;
+      sibling.readOnly=!!row.S && !editing;
     }
     inputValue();
-    input.readOnly=!!row[key];
+    input.readOnly=!!row[key] && !editing;
     run(()=>commit(row));
   };
   input.onclick=()=>{if(input.readOnly)run(()=>copy(row[key]));};
   input.onkeydown=e=>{if(e.key==='Enter')input.blur();};
   input.onblur=()=>{
-    input.readOnly=!!input.value;
+    input.readOnly=!!input.value && !editing;
     run(()=>commit(row));
   };
   line.append(input);
@@ -289,11 +354,56 @@ function field(row,key){
     input.dataset.proxy=retry.dataset.proxy=row.name;
     line.append(retry);
   }
-  line.append(edit);
+
   return line;
 }
 function profile(row){
-  return button(row.name,'Скопировать профиль',()=>copy(row.name),'profile');
+  const b=button(row.name,'Скопировать профиль',()=>copy(row.name),'profile');
+  const color=tag(row.geo);
+  b.style.background=color.style.background;
+  b.style.color=color.style.color;
+  return b;
+}
+async function pasteNames(first,key,text){
+  const lines=text.split(/\r\n|\n|\r/);
+  const parts=lines.map(line=>line.split('\t').map(s=>s.trim()));
+  const width=parts[0].length;
+  if(width>2 || (width===2 && key!=='R') || parts.some(pair=>pair.length!==width))
+    throw Error('Вставьте одну колонку или две колонки начиная с R');
+  const group=pack.rows.filter(r=>r.geo===first.geo);
+  const start=group.indexOf(first);
+  if(start<0 || start+parts.length>group.length)throw Error('Недостаточно следующих профилей в '+first.geo);
+  const targets=group.slice(start,start+parts.length);
+  const entries=[...stage.querySelectorAll('.entry')];
+  for(const [i,pair] of parts.entries()){
+    if(pair.some(v=>!v || v.startsWith('=')))throw Error('Проверьте пустые ячейки и формулы');
+    if(!editing && (targets[i][key] || (pair.length===2 && targets[i].S)))
+      throw Error('Для замены заполненных ФИО включите карандаш');
+  }
+  parts.forEach((pair,i)=>{
+    const row=targets[i];
+    pair.forEach((value,j)=>{
+      const col=j===1?'S':key;
+      row[col]=value;
+      row.dirty[col]=true;
+      const input=entries[start+i].querySelector('[data-col='+col+']');
+      input.value=value;
+      input.readOnly=!editing;
+    });
+  });
+  progress();
+  await save();
+  await Promise.all(targets.map(commit));
+}
+function editor(){
+  const edit=button('',editing?'Закончить редактирование':'Редактировать все строки',()=>{
+    editing=!editing;
+    render();
+  },'tiny editor');
+  edit.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16 13-13 4 4L8 20l-5 1zM14 6l4 4"/></svg>';
+  edit.classList.toggle('chosen',editing);
+  edit.setAttribute('aria-pressed',String(editing));
+  return edit;
 }
 function details(){
   const tabs=node('div','tabs');
@@ -305,18 +415,47 @@ function details(){
     b.dataset.counter=geo;
     tabs.append(b);
   }
+  tabs.append(editor());
   stage.append(tabs);
   for(const row of pack.rows.filter(r=>r.geo===pack.filter)){
     const line=node('div','entry');
     const names=node('div','names');
     names.append(field(row,'R'),field(row,'S'));
-    line.append(profile(row),field(row,'F'),names);
+    const sex=node('span','sex',row.W || '—');
+    sex.dataset.sex=row.W;
+    const name=node('div','who');
+    name.append(profile(row),sex);
+    line.append(name,field(row,'F'),names);
     stage.append(line);
     updateCheck(row.name);
   }
 }
 function octo(){
-  for(const row of pack.rows){
+  const controls=node('div','octoBar');
+  const range=node('small','interval');
+  const rows=activeRows();
+  let selected=rows;
+  if(direct){
+    if(rows.length){
+      const start=rows[0].row,end=rows.at(-1).row;
+      const from=node('input'), to=node('input');
+      Object.assign(from,{type:'number',min:2,value:direct.from??start,title:'Первая строка O1'});
+      Object.assign(to,{type:'number',min:2,value:direct.to??end,title:'Последняя строка O1'});
+      const filter=()=>{
+        if(!from.checkValidity() || !to.checkValidity() || !from.value || !to.value || +to.value<+from.value)
+          throw Error('Проверьте диапазон строк');
+        direct.from=+from.value;
+        direct.to=+to.value;
+        render();
+      };
+      controls.append(node('small','','O1'),from,node('small','','–'),to,button('OK','Выбрать диапазон',filter));
+      selected=rows.filter(row=>row.row>=(direct.from??start) && row.row<=(direct.to??end));
+      range.textContent=selected.length ? selected[0].name+' – '+selected.at(-1).name+' · '+selected.length : 'Нет профилей без даты';
+    }else range.textContent='Нет профилей без даты';
+  }else if(rows.length)range.textContent=rows[0].name+' – '+rows.at(-1).name;
+  controls.append(range,editor());
+  stage.append(controls);
+  for(const row of selected){
     const item=node('div','listRow');
     const mark=node('input');
     const title=row.D || (row.marking?'Ожидается подтверждение':'Профиль создан вручную');
@@ -328,10 +467,17 @@ function octo(){
       row.marking=true;
       run(async()=>{
         await save();
-        await submit('pack.mark',{id:pack.id,name:row.name},row);
+        await submit('pack.mark',{id:pack.id,name:row.name,direct:!!direct},row);
       });
     };
-    item.append(mark,profile(row),field(row,'F'));
+    const resolution=node('span','resolution',row.E || '—');
+    const copyProxy=button('Копировать прокси','Скопировать прокси '+row.name,()=>copy(row.F),'copyProxy');
+    copyProxy.disabled=!row.F;
+    copyProxy.dataset.proxy=row.name;
+    copyProxy.dataset.copy='yes';
+    const proxy=field(row,'F');
+    proxy.hidden=!editing;
+    item.append(mark,profile(row),resolution,copyProxy,proxy);
     stage.append(item);
     updateCheck(row.name);
   }
@@ -402,7 +548,9 @@ async function refresh(){
   try{
     bridge=await api.state();
     if(!bridge.ready)throw Error('Ожидание подключения');
-    if(pack.creating || pack.rows.length){
+    if(direct){
+      await readDirect();
+    }else if(pack.creating || pack.rows.length){
       const result=await request('pack.read',{id});
       if(pack.id!==id)return;
       if(!result.rows.length){
@@ -424,7 +572,7 @@ async function refresh(){
         }
         row.marking=!!row.marking && !row.D && queueBusy();
         row.waiting=!!row.waiting && (!!edits.get(row) || queueBusy());
-        if(before!==row.F)check(row);
+        if(before!==row.F || (row.F && !checks.has(row.name)))check(row);
         return row;
       });
       pack.creating=false;
@@ -452,7 +600,7 @@ async function flush(){
   await Promise.resolve();
   if(pack)await save();
   await Promise.allSettled([...jobs]);
-  if(pack)for(const row of pack.rows){
+  if(pack)for(const row of activeRows()){
     if(Object.keys(row.dirty).length)await commit(row);
   }
   await cacheTail;
@@ -474,6 +622,7 @@ async function start(){
   const saved=await api.cache({action:'get'},scope);
   if(saved?.ok===false)throw Error(saved.error);
   pack=saved || stub();
+  pack.styles ||= {};
   render();
   for(const row of pack.rows)if(row.F)check(row);
   ready=pack.creating || !!pack.stats.length;
@@ -497,21 +646,59 @@ api.onState(state=>{
   if(connected && pack && !reading)run(refresh);
   if(pack && !reading && pending() && state.ready)schedule();
 });
+async function readDirect(){
+  const data=await request('pack.pending');
+  if(!direct)return;
+  const old=new Map(direct.rows.map(r=>[r.name,r]));
+  direct.rows=data.rows.map(item=>{
+    const row=old.get(item.name) || {name:item.name,dirty:{}};
+    const keep=row.dirty.F || edits.get(row) || row.waiting && queueBusy();
+    const before=row.F;
+    if(keep)item.F=row.F;
+    Object.assign(row,item);
+    row.marking=!!row.marking && queueBusy();
+    row.waiting=!!row.waiting && queueBusy();
+    if(before!==row.F)checks.delete(row.name);
+    return row;
+  });
+  render();
+  message('O1 · дата в D не указана');
+}
+$('direct').onclick=()=>run(async()=>{
+  if(!pack || reading || frozen || direct || pending())return;
+  document.activeElement?.blur();
+  await Promise.resolve();
+  await save();
+  if(pending())throw Error('Дождитесь сохранения');
+  bridge=await api.state();
+  if(!bridge.ready)throw Error('Ожидание подключения');
+  direct={rows:[]};
+  editing=false;
+  try{await refresh();}
+  catch(e){direct=null;render();throw e;}
+});
 $('close').onclick=close;
 $('refresh').onclick=()=>run(pack?refresh:start);
 $('steps').onclick=e=>{
   const step=Number(e.target.dataset.step);
-  if(step && pack && !frozen && (step===1 || pack.rows.length))
+  if(step && pack && !direct && !frozen && (step===1 || pack.rows.length))
     run(()=>change(()=>{pack.step=step;}));
 };
 next.onclick=()=>{
   if(next.disabled)return;
   next.disabled=true;
   run(async()=>{
-    if(pack.step===1 && !pack.rows.length){
+    if(direct){
+      if(pending() || reading)return;
+      direct=null;
+      editing=false;
+      render();
+      message();
+      await refresh();
+    }else if(pack.step===1 && !pack.rows.length){
       const version=String(bridge.bridgeVersion || '').split('.').map(Number);
       if(!bridge.ready)throw Error('Ожидание подключения');
-      if(!(version[0]>3 || version[0]===3 && version[1]>=2))throw Error('Обновите SproutG.Web до 3.2.0');
+      if(!(version[0]>3 || version[0]===3 && version[1]>2 || version[0]===3 && version[1]===2 && version[2]>=1))throw Error('Обновите SproutG.Web до 3.2.1');
       if(pack.creating){
         await refresh();
         if(pack.rows.length || queueBusy())return;
@@ -522,10 +709,11 @@ next.onclick=()=>{
       render();
       message('Создание…');
       await save();
-      await submit('pack.create',{id:pack.id,geo:pack.geo,repeat:pack.repeat});
+      const styles=Object.fromEntries(Object.entries(pack.styles).filter(([geo])=>pack.geo.includes(geo)));
+      await submit('pack.create',{id:pack.id,geo:pack.geo,repeat:pack.repeat,styles});
     }else if(pack.step===3){
       if(!confirm('Перейти к новой заготовке?'))return;
-      pack=stub();
+      pack={...stub(),geo:[...pack.geo],repeat:pack.repeat,stats:pack.stats,styles:{...pack.styles}};
       checks.clear();
       ready=false;
       render();

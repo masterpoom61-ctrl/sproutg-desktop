@@ -13,29 +13,53 @@ fn endpoint(raw: &str) -> Result<Url, &'static str> {
     if line.is_empty() || line.len() > 4096 || line.contains(['\n', '\r']) {
         return Err(BAD);
     }
-    let (protocol, body) = line.split_once("://").unwrap_or(("http", line));
-    let scheme = match protocol.to_ascii_lowercase().as_str() {
-        "http" => "http",
-        "https" => "https",
-        "socks" | "socks5" | "socks5h" => "socks5h",
-        "socks4" | "socks4a" => "socks4a",
-        _ => return Err("Неизвестный протокол"),
+    // O1 stores SOCKS5 as host:port:user:password. Parse the host and
+    // port before treating @ inside a password as a URL delimiter.
+    fn split_host(v: &str) -> Option<(&str, &str)> {
+        if v.starts_with('[') {
+            v.split_once("]:").map(|(h, r)| (&v[..h.len() + 1], r))
+        } else {
+            v.split_once(':')
+        }
+    }
+    let (proto, body) = line
+        .split_once("://")
+        .filter(|(p, _)| !p.contains(':'))
+        .unwrap_or(("", line));
+    let host_port = split_host(body);
+    let scheme = if proto.is_empty() {
+        if host_port.is_some_and(|(_, tail)| tail.splitn(3, ':').count() == 3) {
+            "socks5h"
+        } else {
+            "http"
+        }
+    } else {
+        match proto.to_ascii_lowercase().as_str() {
+            "http" => "http",
+            "https" => "https",
+            "socks" | "socks5" | "socks5h" => "socks5h",
+            "socks4" | "socks4a" => "socks4a",
+            _ => return Err("Неизвестный протокол"),
+        }
     };
+    if let Some((host, rest)) = host_port {
+        if let Some((port, auth)) = rest.split_once(':') {
+            if port.parse::<u16>().is_ok() {
+                let (user, pass) = auth.split_once(':').ok_or(BAD)?;
+                return credentials(scheme, &format!("{host}:{port}"), Some((user, pass)));
+            }
+        }
+    }
     let (addr, auth) = if let Some((auth, host)) = body.rsplit_once('@') {
         (host, Some(auth.split_once(':').ok_or(BAD)?))
-    } else if body.starts_with('[') {
+    } else if !body.starts_with('[') {
+        let chunks: Vec<_> = body.split(':').collect();
+        if let [user, pass, host, port] = chunks.as_slice() {
+            return credentials(scheme, &format!("{host}:{port}"), Some((user, pass)));
+        }
         (body, None)
     } else {
-        let parts: Vec<_> = body.split(':').collect();
-        match parts.as_slice() {
-            [host, port, user, pass] if port.parse::<u16>().is_ok() => {
-                return credentials(scheme, &format!("{host}:{port}"), Some((user, pass)))
-            }
-            [user, pass, host, port] => {
-                return credentials(scheme, &format!("{host}:{port}"), Some((user, pass)))
-            }
-            _ => (body, None),
-        }
+        (body, None)
     };
     credentials(scheme, addr, auth)
 }
@@ -118,6 +142,63 @@ pub async fn check(raw: &str) -> V {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn o1_credentials_use_socks5() {
+        let proxy = endpoint("127.0.0.1:1080:user:pass@word:more").unwrap();
+        assert_eq!(proxy.scheme(), "socks5h");
+        assert!(endpoint("127.0.0.1:0:bad:100").is_err());
+        assert_eq!(
+            endpoint("socks5://host:1080:user:pass").unwrap().scheme(),
+            "socks5h"
+        );
+        assert_eq!(proxy.username(), "user");
+        assert_eq!(proxy.password(), Some("pass%40word%3Amore"));
+        assert_eq!(
+            endpoint("http://host:8080:user:pass").unwrap().scheme(),
+            "http"
+        );
+    }
+    #[tokio::test]
+    async fn authenticated_socks5_tunnel() {
+        use std::{
+            io::{Read, Write},
+            net::TcpListener,
+        };
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let proxy = format!("{}:user:pass@word:more", server.local_addr().unwrap());
+        let proxy_thread = std::thread::spawn(move || {
+            let (mut socket, _) = server.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let read = |s: &mut std::net::TcpStream, n: usize| {
+                let mut data = vec![0; n];
+                s.read_exact(&mut data).unwrap();
+                data
+            };
+            let hello = read(&mut socket, 2);
+            assert_eq!(hello[0], 5);
+            assert!(read(&mut socket, hello[1] as usize).contains(&2));
+            socket.write_all(&[5, 2]).unwrap();
+            let auth = read(&mut socket, 2);
+            assert_eq!(auth[0], 1);
+            assert!(read(&mut socket, auth[1] as usize) == b"user");
+            let size = read(&mut socket, 1)[0];
+            assert!(read(&mut socket, size as usize) == b"pass@word:more");
+            socket.write_all(&[1, 0]).unwrap();
+            assert_eq!(read(&mut socket, 4), [5, 1, 0, 3]);
+            let len = read(&mut socket, 1)[0];
+            assert!(read(&mut socket, len as usize) == b"example.org");
+            assert_eq!(read(&mut socket, 2), 443u16.to_be_bytes());
+            socket
+                .write_all(&[5, 0, 0, 1, 127, 0, 0, 1, 0, 80])
+                .unwrap();
+            // TLS ClientHello, no connection to an external server.
+            assert_eq!(read(&mut socket, 1)[0], 22);
+        });
+        assert!(probe(&proxy, "https://example.org/").await.is_err());
+        proxy_thread.join().unwrap();
+    }
     #[test]
     fn supported_formats() {
         for value in [

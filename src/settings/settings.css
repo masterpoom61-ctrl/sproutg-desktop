@@ -457,3 +457,12 @@ html[data-text-scale="on"] :where(.label,.themeEditorTitle){font-size:calc(12px 
 html[data-text-scale="on"] :where(.btn,.seg,.input,.pill,.releaseSelect,.updateActions .btn){font-size:calc(11px * var(--app-font-scale));}
 html[data-text-scale="on"] :where(.hint,.techInfo,.releaseHistory summary,.releaseHistoryBody,.details summary,.colorField){font-size:calc(11px * var(--app-font-scale));}
 html[data-text-scale="on"] :where(.releaseHistoryTitle){font-size:calc(12px * var(--app-font-scale));}
+
+.updateActions .btn.updateNext:enabled {
+  background:color-mix(in srgb,#22c55e 22%,var(--btn));
+  border-color:#24ae5b;
+  box-shadow:inset 0 0 0 1px #22c55e44;
+  font-weight:700;
+}
+.updateActions .btn.updateNext:enabled:hover{background:color-mix(in srgb,#22c55e 32%,var(--btn))}
+.updateActions .btn:disabled{opacity:.42;box-shadow:none;filter:saturate(.25);cursor:default}

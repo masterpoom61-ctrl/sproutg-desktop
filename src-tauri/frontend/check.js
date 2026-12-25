@@ -173,6 +173,16 @@
       const click=q=>find(q).click();
       await until(()=>find('.catalog button'),'catalog');
       await send({testWidth:368});
+      const geoSearch=find('#geo');
+      geoSearch.value='ZZ';
+      geoSearch.dispatchEvent(new Event('input'));
+      assert(find('#newColor'),'new GEO color');
+      find('#newColor').value='#72caee';
+      click('.paint button');
+      await until(()=>find('.slot .tag')?.textContent==='ZZ','new geo');
+      click('.slot button[title="Убрать"]');
+      await wait(100);
+      assert([...document.querySelectorAll('.catalog button .rate')].length>0,'rate gradient');
       for(const size of [6,10,8]){
         [...document.querySelectorAll('.controls button')].find(el=>+el.textContent===size).click();
         await wait(55);
@@ -190,7 +200,11 @@
         clipboardData.setData('text/plain',value);
         find('[data-col='+key+']').dispatchEvent(new ClipboardEvent('paste',{clipboardData,cancelable:true}));
       };
-      paste('R','Anna\tTest');
+      assert(document.querySelectorAll('.tabs .editor').length===1 && !find('.entry .editor'),'one pencil');
+      assert(find('.entry .sex')?.textContent==='M','male');
+      assert(document.querySelectorAll('.entry .sex[data-sex=F]').length===2,'female');
+      paste('R','Anna\tTest\r\nB\tSecond\r\nC\tThird\r\nD\tFourth');
+      await until(()=>[...document.querySelectorAll('[data-col=S]')].at(-1)?.value==='Fourth','paste rows');
       assert(find('[data-col=S]').value==='Test','two cells');
       paste('F','bad');
       await until(()=>find('[data-col=F].bad'),'proxy failure');
@@ -198,8 +212,25 @@
       await until(()=>find('[data-col=F].bad'),'proxy replacement');
       click('#next');
       await until(()=>document.querySelectorAll('.listRow').length===32,'stage three');
+      assert(find('.listRow .resolution')?.textContent.includes('1080'),'screen');
+      await until(()=>find('.listRow .copyProxy.bad'),'proxy shared between steps');
+      assert(!find('.listRow .copyProxy').disabled && !!find('.listRow .copyProxy.bad'),'copy status');
+      assert(document.querySelectorAll('.editor').length===1,'single pencil in Octo');
       click('.listRow input[type=checkbox]');
       await until(()=>find('.listRow input:checked'),'mark');
+      await until(()=>!find('#direct').disabled,'direct enabled');
+      await wait(180);
+      click('#direct');
+      await until(()=>document.querySelectorAll('.listRow').length===31,'only pending');
+      assert(!find('.listRow input:checked') && find('.interval').textContent.includes('31'),'filtered range');
+      await until(()=>!find('#next').disabled,'leave direct');
+      click('#next');
+      await until(()=>!find('#direct').hidden && find('.listRow input:checked'),'return to draft');
+      const score=await window.__TAURI_INTERNALS__.invoke('desktop',{operation:'get-points',args:[]});
+      const history=Object.values(score.workDays).map(day=>day.byType||{});
+      assert(history.reduce((n,day)=>n+(day['Заготовки O1']||0),0)===32,'O1 count');
+      assert(history.reduce((n,day)=>n+(day['Заготовки Octo']||0),0)===1,'Octo count');
+      assert(Object.values(score.days).every(day=>!day.byKey?.['Заготовки O1']&&!day.byKey?.['Заготовки Octo']),'no points');
       const widths=[];
       for(const zoom of [0.9,1,1.25,1.6]){
         await send({testZoom:zoom});
@@ -215,13 +246,28 @@
       }
       assert(Math.min(...widths)<250 && Math.max(...widths)>395,'zoom '+widths);
       const cache=await window.sproutgPack.cache({action:'get'},(await window.sproutgPack.getSettings()).tabScope);
-      assert(cache.step===3 && cache.rows.length===32 && cache.rows[0].S==='Test' && cache.rows[0].D && cache.rows[0].F==='invalid','recovery');
+      assert(cache.step===3 && cache.rows.length===32 && cache.rows[0].S==='Test' && cache.rows[0].D && cache.rows[0].F==='invalid','recovery '+JSON.stringify([cache.step,cache.rows.length,cache.rows[0].S==='Test',!!cache.rows[0].D,cache.rows[0].F==='invalid']));
+      click('[data-step="1"]');
+      await wait(180);
+      click('.controls button[title^="Новая заготовка"]');
+      await until(()=>find('#repeat') && !find('#repeat').disabled,'repeat pack');
+      assert(find('#summary').innerText.includes('32') && find('.slot .tag').textContent===cache.geo[0],'last pack');
       return send({ok:true,rows:32,widths});
     }
     if(!window.sproutg){
       const api=window.sproutgSettings||window.sproutgCompany||window.sproutgStats;
       assert((await api.getSettings()).theme,'settings');
       assert(document.body.innerText.trim().length>4,'empty page');
+      if(window.sproutgSettings && document.getElementById('btnCheckUpdate')){
+        const ids=['btnCheckUpdate','btnDownloadUpdate','btnInstallUpdate'];
+        for(const [status,active] of [['not-available',0],['available',1],['downloading',-1],['downloaded',2],['checking',-1],['idle',0]]){
+          window.__sproutgReceive('update-state',{status,availableVersion:'9.0.0'});
+          ids.forEach((key,i)=>{
+            const b=document.getElementById(key);
+            assert(b.disabled===(i!==active) && b.classList.contains('updateNext')===(i===active),'update '+key+' '+status);
+          });
+        }
+      }
       if(window.sproutgStats)assert((await api.getPoints()).days,'points');
       if(window.sproutgCompany)assert(Math.abs(innerHeight-334)<=1,'default height '+innerHeight);
       await send({testPlacement:true});
@@ -237,7 +283,7 @@
       return send({ok:true,page:location.pathname,placement:true});
     }
     const a=window.sproutg;
-    assert(document.getElementById('homeVersion').textContent==='v3.2.0','version');
+    assert(document.getElementById('homeVersion').textContent==='v3.2.1','version');
     assert(document.querySelectorAll('#pageSelector .sectionLink').length===3,'home');
     assert(document.querySelectorAll('#pageMcc .filtersGrid').length===0,'filters');
     assert(!document.querySelector('[onclick]'),'inline click handler');
@@ -249,7 +295,9 @@
       assert(!document.getElementById('pageSelector').classList.contains('hidden'),'home '+page);
     }
     await a.openStats();
-    await a.openSettings();
+    window.__sproutgReceive('update-state',{status:'available',availableVersion:'9.0.0'});
+    assert(document.getElementById('newReleaseNotice')?.textContent.includes('9.0.0'),'update announcement');
+    document.querySelector('#newReleaseNotice button').click();
     await a.openCompany();
 
     await window.__TAURI_INTERNALS__.invoke("desktop",{operation:"open-url",args:[]});

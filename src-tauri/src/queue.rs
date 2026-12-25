@@ -563,6 +563,51 @@ impl Queue {
     }
 }
 
+// Persist counters before completing the write. A retry receives the same
+// receipt and the event key survives restarts.
+fn confirm_pack_activity(app: &AppHandle, batch: &[V], response: &V) -> Res<()> {
+    if !matches!(s(&batch[0]["action"]), "pack.create" | "pack.mark") || response["ok"] != true {
+        return Ok(());
+    }
+    let desktop = app.state::<Desktop>();
+    let points = {
+        let mut profile = desktop.profile.lock().unwrap();
+        let mut changed = false;
+        for x in batch {
+            let Some(answer) = list(&response["data"])
+                .iter()
+                .find(|r| r["id"] == x["id"])
+                .map(|r| &r["result"])
+            else {
+                continue;
+            };
+            if answer["ok"] != true {
+                continue;
+            }
+            let p = &x["payload"];
+            let (kind, key, count) = if x["action"] == "pack.create" {
+                (
+                    "Заготовки O1",
+                    s(&p["id"]),
+                    list(&answer["data"]["names"]).len(),
+                )
+            } else {
+                (
+                    "Заготовки Octo",
+                    s(&p["name"]),
+                    usize::from(answer["data"]["credited"] == true),
+                )
+            };
+            let event = json!([x["endpointKey"], kind, key]).to_string();
+            changed |= profile.pack_activity(&event, kind, count)?;
+        }
+        changed.then(|| profile.data["points"].clone())
+    };
+    if let Some(points) = points {
+        crate::windows::all(app, "points-updated", &points);
+    }
+    Ok(())
+}
 async fn send(app: &AppHandle, batch: &[V]) -> V {
     let first = &batch[0];
     let d = app.state::<Desktop>();
@@ -570,7 +615,20 @@ async fn send(app: &AppHandle, batch: &[V]) -> V {
     if first["kind"] != "cells" {
         let calls: Vec<_> = batch
             .iter()
-            .map(|x| json!({"action":x["action"],"payload":x["payload"],"id":x["id"]}))
+            .map(|x| {
+                let mut payload = x["payload"].clone();
+                if action == "pack.mark" {
+                    payload["operationId"] = json!(sproutg_core::wal::checksum(
+                        &json!([
+                            d.profile.lock().unwrap().data["sheetWriterId"],
+                            x["id"],
+                            x["createdAt"]
+                        ])
+                        .to_string()
+                    ));
+                }
+                json!({"action":x["action"],"payload":payload,"id":x["id"]})
+            })
             .collect();
         return d
             .cloud
@@ -645,7 +703,10 @@ pub async fn worker(app: AppHandle) {
             continue;
         }
         d.broadcast(&app);
-        let result = send(&app, &next).await;
+        let mut result = send(&app, &next).await;
+        if let Err(e) = confirm_pack_activity(&app, &next, &result) {
+            result = err("PACK_STATS_WRITE", &e);
+        }
         let _ = d.queue.book.lock().unwrap().finish(&next, &result);
         d.broadcast(&app);
     }

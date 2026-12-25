@@ -857,6 +857,39 @@
   });
 
   window.sproutg.onBridgeState(renderBridgeState);
+  let announced='';
+  function updateNotice(state){
+    const settings=document.getElementById('btnSettings');
+    const version=String(state?.availableVersion || '');
+    if(state?.status==='not-available' || state?.status==='downloaded'){
+      settings?.removeAttribute('data-update');
+      document.getElementById('newReleaseNotice')?.remove();
+      announced='';
+      return;
+    }
+    if(state?.status!=='available' || !version || version===announced)return;
+    announced=version;
+    settings?.setAttribute('data-update',version);
+    document.getElementById('newReleaseNotice')?.remove();
+    const box=document.createElement('div');
+    box.className='desktopNotice show';
+    box.dataset.type='update';
+    box.id='newReleaseNotice';
+    box.setAttribute('role','status');
+    const title=document.createElement('b');
+    title.textContent='Доступно обновление SproutG '+version;
+    const go=document.createElement('button');
+    go.textContent='Открыть настройки';
+    go.onclick=()=>{window.sproutg.openSettings();box.remove();};
+    const close=document.createElement('button');
+    close.textContent='×';
+    close.setAttribute('aria-label','Закрыть уведомление');
+    close.onclick=()=>box.remove();
+    box.append(title,go,close);
+    document.body.append(box);
+  }
+  window.sproutg.onUpdateState?.(updateNotice);
+  window.sproutg.getUpdateState?.().then(updateNotice).catch(()=>{});
   window.sproutg.onNotice(showNotice);
   window.sproutg.getBridgeState().then(renderBridgeState).catch(() => {});
 })();

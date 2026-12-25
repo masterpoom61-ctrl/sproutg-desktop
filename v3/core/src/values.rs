@@ -122,7 +122,8 @@ pub(crate) fn normalize(action: &str, raw: &V) -> Option<V> {
             }
             if action == "pack.mark" {
                 let name = clean(&raw["name"]);
-                return (!name.is_empty()).then(|| json!({"id":id,"name":name}));
+                return (!name.is_empty())
+                    .then(|| json!({"id":id,"name":name,"direct":raw["direct"]==true}));
             }
             let geo = raw["geo"].as_array()?;
             let repeat = number(&raw["repeat"])?;
@@ -137,7 +138,21 @@ pub(crate) fn normalize(action: &str, raw: &V) -> Option<V> {
             {
                 return None;
             }
-            Some(json!({"id":id,"geo":geo,"repeat":repeat}))
+            let mut payload = json!({"id":id,"geo":geo,"repeat":repeat});
+            if let Some(styles) = raw["styles"].as_object() {
+                for (key, value) in styles {
+                    let hex = value.as_str()?;
+                    if !geo.iter().any(|g| g == key)
+                        || hex.len() != 7
+                        || !hex.starts_with('#')
+                        || !hex[1..].bytes().all(|c| c.is_ascii_hexdigit())
+                    {
+                        return None;
+                    }
+                    payload["styles"][key] = value.clone();
+                }
+            }
+            Some(payload)
         }
         "company.addRow" => {
             let values: Vec<_> = raw["values"].as_array()?.iter().map(clean).collect();

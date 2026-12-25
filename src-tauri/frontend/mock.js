@@ -1,12 +1,33 @@
 // Offline HTML Service stub. The unmodified, private Index.html runs the actual transport.
 const cells=new Map();
+const packs=new Map();
+function mockPack(action,p){
+  if(action==='pack.catalog')return {stats:['AZ','ME','MN','KG','HU'].map(geo=>({geo,count:4,number:2,second:1,banned:1}))};
+  if(action==='pack.create' && !packs.has(p.id)){
+    packs.set(p.id,Array.from({length:p.geo.length*p.repeat},(_,i)=>{
+      const geo=p.geo[i%p.geo.length];
+      return {row:i+5,name:'abc'+String(i+1).padStart(3,'0')+geo,geo,D:'',F:'',R:'',S:''};
+    }));
+  }
+  const rows=packs.get(p.id)||[];
+  if(action==='pack.mark'){
+    const found=rows.find(r=>r.name===p.name);
+    if(found && !found.D)found.D='25.12.2026';
+  }
+  return action==='pack.read'?{rows}:{saved:true};
+}
 window.google={script:{get run(){
   let ok;
   return {withSuccessHandler(cb){ok=cb;return this},withFailureHandler(){return this},
     apiCall(action,p){
+      if(action.startsWith('pack.'))return ok({ok:true,data:mockPack(action,p)});
       if(action.endsWith('updateCellsBatch')){
         const results=p.items.map(item=>{
           const result={ok:true,writeId:item.writeId,requestedRow:item.row,row:item.row+1,applied:item.updates};
+          for(const rows of packs.values()){
+            const found=rows.find(r=>r.name===item.identity?.profileName);
+            if(found)Object.assign(found,item.updates);
+          }
           cells.set(item.writeId,result);
           return result;
         });
@@ -35,7 +56,7 @@ window.google={script:{get run(){
       }else ok({ok:true,version:'3.0.0',data:{items:[],name:action,profile:p.profileName||'',rows:[],pools:{},fields:[],accounts:[]}});
     },
     apiBatch(calls){
-      ok({ok:true,data:calls.map(c=>({id:c.id,result:{ok:true,data:c.action==='o1.profileByRow'
+      ok({ok:true,data:calls.map(c=>({id:c.id,result:{ok:true,data:c.action.startsWith("pack.")?mockPack(c.action,c.payload):c.action==='o1.profileByRow'
         ? {row:c.payload.row,profileName:c.payload.identity.profileName,groups:[]}
         : {name:c.action}}}))});
     }

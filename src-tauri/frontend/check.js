@@ -5,7 +5,7 @@
   async function checkTitlebar(api) {
     const saved=await api.getBridgeState();
     const controls=document.querySelectorAll('#bridgeBadge, #topbar button');
-    assert(controls.length===8,'title bar controls');
+    assert(controls.length===9,'title bar controls');
     let checks=0;
     for (const [width,zoom,fontScale] of [
       [422,0.9,0.95], [420,1,1], [420,1.25,1.45], [420,1.6,1.45],
@@ -164,6 +164,60 @@
     assert(location.host==='tauri.localhost','not a local document');
     assert(!window.require && !window.process,'Node access');
     assert(!document.querySelector('iframe,script[src^="http"],link[href^="http"]'),'remote resource');
+    if(window.sproutgPack){
+      const until=async (fn,reason)=>{
+        for(let i=0;i<200;i++){if(fn())return;await wait(65);}
+        throw Error(reason+' '+document.getElementById('message').textContent);
+      };
+      const find=q=>document.querySelector(q);
+      const click=q=>find(q).click();
+      await until(()=>find('.catalog button'),'catalog');
+      await send({testWidth:368});
+      for(const size of [6,10,8]){
+        [...document.querySelectorAll('.controls button')].find(el=>+el.textContent===size).click();
+        await wait(55);
+        assert(document.querySelectorAll('.slot').length===size,'size '+size);
+      }
+      for(const geo of ['AZ','ME','MN','KG','HU','ME','MN','KG']){
+        click('.catalog button[title^="'+geo+' "]');
+        await wait(60);
+      }
+      assert(find('#summary').innerText.includes('32') && !find('#next').disabled,'preview');
+      click('#next');click('#next');
+      await until(()=>find('[data-col=R]'),'create');
+      const paste=(key,value)=>{
+        const clipboardData=new DataTransfer();
+        clipboardData.setData('text/plain',value);
+        find('[data-col='+key+']').dispatchEvent(new ClipboardEvent('paste',{clipboardData,cancelable:true}));
+      };
+      paste('R','Anna\tTest');
+      assert(find('[data-col=S]').value==='Test','two cells');
+      paste('F','bad');
+      await until(()=>find('[data-col=F].bad'),'proxy failure');
+      paste('F','invalid');
+      await until(()=>find('[data-col=F].bad'),'proxy replacement');
+      click('#next');
+      await until(()=>document.querySelectorAll('.listRow').length===32,'stage three');
+      click('.listRow input[type=checkbox]');
+      await until(()=>find('.listRow input:checked'),'mark');
+      const widths=[];
+      for(const zoom of [0.9,1,1.25,1.6]){
+        await send({testZoom:zoom});
+        await wait(180);
+        widths.push(innerWidth);
+        for(const step of [1,2,3]){
+          click('[data-step="'+step+'"]');
+          await wait(90);
+          for(const box of document.querySelectorAll('#shell,main,.catalog,.entry,.listRow,footer,header,nav,.controls,.names')){
+            assert(box.scrollWidth<=box.clientWidth+2,'pack overflow '+step+' '+box.className+' '+box.scrollWidth+'/'+box.clientWidth+' @'+zoom);
+          }
+        }
+      }
+      assert(Math.min(...widths)<250 && Math.max(...widths)>395,'zoom '+widths);
+      const cache=await window.sproutgPack.cache({action:'get'},(await window.sproutgPack.getSettings()).tabScope);
+      assert(cache.step===3 && cache.rows.length===32 && cache.rows[0].S==='Test' && cache.rows[0].D && cache.rows[0].F==='invalid','recovery');
+      return send({ok:true,rows:32,widths});
+    }
     if(!window.sproutg){
       const api=window.sproutgSettings||window.sproutgCompany||window.sproutgStats;
       assert((await api.getSettings()).theme,'settings');
@@ -183,7 +237,7 @@
       return send({ok:true,page:location.pathname,placement:true});
     }
     const a=window.sproutg;
-    assert(document.getElementById('homeVersion').textContent==='v3.1.6','version');
+    assert(document.getElementById('homeVersion').textContent==='v3.2.0','version');
     assert(document.querySelectorAll('#pageSelector .sectionLink').length===3,'home');
     assert(document.querySelectorAll('#pageMcc .filtersGrid').length===0,'filters');
     assert(!document.querySelector('[onclick]'),'inline click handler');
@@ -197,6 +251,7 @@
     await a.openStats();
     await a.openSettings();
     await a.openCompany();
+
     await window.__TAURI_INTERNALS__.invoke("desktop",{operation:"open-url",args:[]});
     for(let i=0;i<100 && !(await a.getBridgeState()).ready;i++)await wait(100);
     const st=await a.getBridgeState();
@@ -216,6 +271,7 @@
     assert(q.pending===0 && q.confirmationRevision===1,'queue '+JSON.stringify(q));
     await a.setSetting({theme:'light-classic'});
     assert((await a.getSettings()).theme==='light-classic','theme');
+    await a.openPack();
     await send({testPlacement:true});
     await checkO1();
     const gaps=await checkMccNavigation(a);

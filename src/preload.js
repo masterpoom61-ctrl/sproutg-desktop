@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('sproutg', {
   setSetting: (partial) => ipcRenderer.invoke('sproutg:set-setting', partial),
   openSettings: () => ipcRenderer.invoke('sproutg:open-settings'),
   openStats: () => ipcRenderer.invoke('sproutg:open-stats'),
+  openPack: () => ipcRenderer.invoke('sproutg:open-pack'),
   openCompany: () => ipcRenderer.invoke('sproutg:open-company'),
   openBridgeLogin: () => ipcRenderer.invoke('sproutg:open-bridge-login'),
   reconnectBridge: () => ipcRenderer.invoke('sproutg:reconnect-bridge'),

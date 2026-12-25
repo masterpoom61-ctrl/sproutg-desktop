@@ -1,0 +1,71 @@
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;min-width:0;background:transparent;color:var(--text);font:calc(13px * var(--app-font-scale,1))/1.35 "Segoe UI",sans-serif}
+#shell{height:100%;display:flex;flex-direction:column;overflow:hidden;padding:12px;gap:10px;border:1px solid var(--border);border-radius:16px;background:var(--panel);background-image:linear-gradient(var(--panel),var(--panel)),var(--custom-bg-url,none);background-size:cover}
+header,footer,.line,.slot,.entry,.listRow,.field,.controls{display:flex;align-items:center;gap:6px;min-width:0}
+header{user-select:none;gap:8px}
+strong{font-size:1.16em}
+small,output,.muted,.counter{color:var(--muted);font-size:.87em}
+#summary{flex:1}
+button,input,select{min-width:0;border-radius:8px;border:1px solid var(--border);font:inherit;color:inherit;background:var(--btn);padding:5px 8px;line-height:1.25}
+button{cursor:pointer;min-height:28px;transition:background .12s}
+button:hover:enabled{background:var(--btnH)}
+button:disabled,select:disabled,input:disabled{opacity:.52;cursor:default}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+button[aria-selected=true],button.chosen,.primary{background:color-mix(in srgb,var(--accent) 18%,var(--btn));border-color:var(--accent);font-weight:600}
+header button,.tiny{padding:1px;width:28px;flex:none;font-size:1.12em}
+nav{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}
+progress{display:block;width:100%;height:4px;border:none;appearance:none}
+progress::-webkit-progress-bar{background:var(--btn);border-radius:3px}
+progress::-webkit-progress-value{background:var(--accent);border-radius:3px}
+main{flex:1;min-height:0;overflow:auto;scrollbar-width:thin;container:stage / inline-size}
+footer{flex-wrap:wrap}
+footer output{flex:1;min-width:78px;overflow-wrap:anywhere}
+footer button{padding:8px 12px}
+#message[data-error=true],.bad{color:var(--r-tx,#ef6677)}
+.good{color:var(--g-tx,#22b875)}
+.controls{justify-content:space-between;flex-wrap:wrap;margin-bottom:10px}
+.controls input{width:4.7em}
+.builder{display:grid;grid-template-columns:minmax(120px, .75fr) minmax(192px,1.7fr);gap:12px}
+.slots,.catalog,.records{display:flex;flex-direction:column;gap:5px;min-width:0}
+.slot{border-radius:9px;background:var(--panel2);padding:3px;gap:2px}
+.slot.current{box-shadow:inset 0 0 0 1px var(--accent)}
+.slot .place{flex:1;display:flex;align-items:center;gap:6px;padding:4px;background:none;border-color:transparent}
+.slot small{min-width:1.6em}
+.slot .tiny{width:22px;border:0;background:none}
+.tag{display:inline-block;font-size:.95em;font-weight:650;letter-spacing:.03em;padding:3px 6px;border-radius:6px;background:var(--btn)}
+.catalog{overflow:auto;max-height:calc(100vh - 260px);min-height:180px;scrollbar-width:thin}
+.geo{display:grid;grid-template-columns:3em repeat(4,1fr);align-items:center;text-align:center;gap:3px;font-variant-numeric:tabular-nums;padding:4px;font-size:.93em}
+.search{width:100%;margin:0 0 6px}
+.geo small{font-size:.9em}
+.hint{font-size:.86em;color:var(--muted);padding:6px 0;overflow-wrap:anywhere}
+.tabs{display:flex;gap:5px;flex-wrap:wrap;padding:4px 0 8px}
+.entry,.listRow{padding:7px;flex-wrap:wrap;border-bottom:1px solid var(--border);gap:5px}
+.entry{display:grid;grid-template-columns:minmax(7em,auto) 1fr;align-items:center}
+.entry .names{grid-column:2;display:grid;grid-template-columns:1fr 1fr;gap:5px;min-width:0}
+.field{flex:1;gap:3px}
+.field input{flex:1;width:100%;padding:6px}
+.field input[readonly]{background:transparent;border-color:transparent;cursor:copy}
+.listRow .field{min-width:8em}
+.profile{font-weight:600;padding-inline:5px;font-variant-numeric:tabular-nums}
+input[type=checkbox]{width:17px;height:17px;accent-color:var(--accent)}
+input[type=checkbox]:disabled:checked{opacity:1}
+.field .tiny{font-size:1em}
+svg{width:14px;height:14px;vertical-align:middle;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+@container stage (max-width:435px){
+ .builder{grid-template-columns:1fr;gap:8px}
+ .slots{max-height:36vh;overflow:auto}
+ .catalog{max-height:none;min-height:0}
+ .entry{display:flex;align-items:stretch}
+ .entry>.field,.entry .names{flex-basis:100%}
+ .listRow .field{flex-basis:100%}
+}
+@media(max-width:330px){
+ #shell{padding:6px;gap:6px}
+ header{gap:4px}
+ header strong{font-size:1em}
+ button{padding-inline:4px}
+ .geo{font-size:.81em}
+ .entry .names{grid-template-columns:1fr}
+ footer{gap:3px}
+ #next{max-width:62%}
+}

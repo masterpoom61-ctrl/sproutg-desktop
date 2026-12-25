@@ -52,7 +52,7 @@ fn main() {
     println!("cargo:rerun-if-changed=frontend");
     println!("cargo:rerun-if-changed=../assets");
     let adapter = fs::read_to_string("frontend/native.js").unwrap();
-    for dir in ["renderer", "settings", "stats", "company", "shared"] {
+    for dir in ["renderer", "settings", "stats", "company", "pack", "shared"] {
         let source = Path::new("../src").join(dir);
         let dest = Path::new("ui/src").join(dir);
         println!("cargo:rerun-if-changed={}", source.display());

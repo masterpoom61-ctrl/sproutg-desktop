@@ -70,7 +70,16 @@ pub fn completed(app: &AppHandle, label: &str, val: &V) {
         }
         return;
     }
-    if label == "main" {
+    if matches!(label, "main" | "pack") {
+        if label == "pack" {
+            if let Some(zoom) = val["testZoom"].as_f64() {
+                app.get_webview_window(label)
+                    .unwrap()
+                    .set_zoom(zoom)
+                    .unwrap();
+                return;
+            }
+        }
         if let Some(width) = val["testWidth"].as_u64() {
             app.get_webview_window(label)
                 .unwrap()
@@ -84,7 +93,7 @@ pub fn completed(app: &AppHandle, label: &str, val: &V) {
         app.exit(3);
         return;
     }
-    if OK.fetch_add(1, Ordering::SeqCst) == 4 {
+    if OK.fetch_add(1, Ordering::SeqCst) == 5 {
         println!("SproutG WebView2 smoke tests OK");
         app.exit(0);
     }

@@ -3,6 +3,7 @@
 mod cloud;
 mod octo;
 mod placement;
+mod proxy;
 mod queue;
 mod secrets;
 mod store;
@@ -92,14 +93,18 @@ impl Desktop {
         st
     }
     fn broadcast(&self, app: &AppHandle) {
-        ui::send(app, "main", "bridge-state", &self.state());
+        let state = self.state();
+        ui::send(app, "main", "bridge-state", &state);
+        ui::send(app, "pack", "bridge-state", &state);
     }
 }
 
 fn read_action(name: &str) -> bool {
     matches!(
         name,
-        "meta.config"
+        "pack.catalog"
+            | "pack.read"
+            | "meta.config"
             | "dropdown.maps"
             | "o1.profileByName"
             | "o1.profileByRow"
@@ -124,6 +129,14 @@ fn read_action(name: &str) -> bool {
 async fn api(app: &AppHandle, op: &str, args: &V) -> V {
     let d = app.state::<Desktop>();
     let action = s(&args[0]);
+    if action.starts_with("pack.")
+        && !d.cloud.status()["bridgeVersion"]
+            .as_str()
+            .and_then(|v| semver::Version::parse(v).ok())
+            .is_some_and(|v| v >= semver::Version::new(3, 2, 0))
+    {
+        return err("PACK_BACKEND", "Для заготовок подключите SproutG.Web 3.2.0");
+    }
     let legacy = op == "legacy-call";
     let batch = op == "api-batch";
     let mut call = if batch {
@@ -148,7 +161,11 @@ async fn api(app: &AppHandle, op: &str, args: &V) -> V {
         }
         return result;
     };
-    let timeout = if action == "mcc.profile" { 90 } else { 30 };
+    let timeout = if action.starts_with("pack.") || action == "mcc.profile" {
+        90
+    } else {
+        30
+    };
     let mut result = d.cloud.call(app, call.clone(), timeout, false).await;
     if ["LOCK_TIMEOUT", "LOCK_BUSY"].contains(&s(&result["code"])) {
         tokio::time::sleep(Duration::from_millis(650)).await;
@@ -231,7 +248,7 @@ async fn connect(app: &AppHandle, operation: &str, value: &V) -> Res<V> {
         }
         d.cloud.start(app, login || new_url.is_some())?;
         if reload || new_url.is_some() || logout {
-            for label in ["company", "main"] {
+            for label in ["company", "pack", "main"] {
                 if let Some(w) = app.get_webview_window(label) {
                     w.reload().map_err(|e| e.to_string())?;
                 }
@@ -298,6 +315,27 @@ async fn dispatch(w: &WebviewWindow, op: &str, args: &V) -> Res<V> {
         "get-version" => Ok(json!(VERSION)),
         "bridge-state" => Ok(d.state()),
         "get-storage-integrity" => Ok(d.state()["storageIntegrity"].clone()),
+        "pack-copy" if label == "pack" => {
+            clipboard_win::set_clipboard_string(s(val)).map_err(|_| "Буфер обмена недоступен")?;
+            Ok(yes)
+        }
+        "pack-proxy" if label == "pack" => Ok(proxy::check(s(val)).await),
+        "pack-cache" if label == "pack" => {
+            let p = d.profile.lock().unwrap();
+            let scope = p.scope();
+            if scope.is_empty() || scope != s(&args[1]) {
+                return Err("Подключение изменилось".into());
+            }
+            secrets::pack_cache(&p.dir, &scope, val)
+        }
+        "pack-api" if label == "pack" => {
+            if d.profile.lock().unwrap().scope() != s(&args[2]) {
+                return Err("Подключение изменилось".into());
+            }
+            let mut bound = args.clone();
+            bound[1]["packScope"] = args[2].clone();
+            Ok(api(app, "api-call", &bound).await)
+        }
         "profile-cache" if label == "main" => {
             let p = d.profile.lock().unwrap();
             let scope = p.scope();
@@ -322,7 +360,7 @@ async fn dispatch(w: &WebviewWindow, op: &str, args: &V) -> Res<V> {
             let top = d.profile.lock().unwrap().settings()["alwaysOnTop"] == true;
             ui::apply(app, &json!({"alwaysOnTop":!top}))
         }
-        "open-stats" | "open-company" | "open-settings" | "open-url" => {
+        "open-pack" | "open-stats" | "open-company" | "open-settings" | "open-url" => {
             ui::open(app, &op[5..])?;
             Ok(yes)
         }
@@ -335,7 +373,10 @@ async fn dispatch(w: &WebviewWindow, op: &str, args: &V) -> Res<V> {
             ui::control(w, val)?;
             Ok(yes)
         }
-        "close-settings-window" | "close-stats-window" | "close-company-window"
+        "close-pack-window"
+        | "close-settings-window"
+        | "close-stats-window"
+        | "close-company-window"
             if label != "main" =>
         {
             placement::save(w);
@@ -424,7 +465,7 @@ async fn dispatch(w: &WebviewWindow, op: &str, args: &V) -> Res<V> {
 async fn desktop(window: WebviewWindow, operation: String, args: V) -> Result<V, String> {
     if !matches!(
         window.label(),
-        "main" | "settings" | "url" | "stats" | "company"
+        "main" | "settings" | "url" | "stats" | "company" | "pack"
     ) || !window.url().ok().is_some_and(|u| {
         matches!(u.scheme(), "http" | "https") && u.host_str() == Some("tauri.localhost")
     }) {

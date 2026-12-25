@@ -9,6 +9,7 @@ pub fn key(action: &str, p: &V) -> String {
     let parts = match action {
         "mcc.updateProfileName" => json!([clean(&p["oldProfileName"])]),
         "mcc.toggleProfileDeleted" => json!([clean(&p["profileName"])]),
+        "pack.create" | "pack.mark" => json!([p["id"], p["name"]]),
         "company.addRow" => json!([clean(&p["values"][0])]),
         "pass.updateCell" => {
             let col = clean(&p["col"]).to_uppercase();

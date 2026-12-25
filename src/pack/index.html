@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ru" data-theme="dark-classic">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Заготовка</title>
+  <link rel="stylesheet" href="../company/company.css">
+  <link rel="stylesheet" href="../shared/themes-v213.css">
+  <link rel="stylesheet" href="./pack.css">
+</head>
+<body>
+  <div id="shell">
+    <header class="drag"><strong>Заготовка</strong><small id="summary"></small>
+      <button id="refresh" title="Обновить из O1" aria-label="Обновить из O1">↻</button>
+      <button id="close" aria-label="Закрыть">×</button>
+    </header>
+    <nav id="steps" aria-label="Этапы">
+      <button data-step="1">Пак</button><button data-step="2">Данные</button><button data-step="3">Octo</button>
+    </nav>
+    <progress max="1" value="0" aria-label="Прогресс"></progress>
+    <main id="stage"></main>
+    <footer><output id="message" aria-live="polite"></output><button id="next" class="primary" disabled>Создать заготовку</button></footer>
+  </div>
+  <script src="../shared/aux-theme.js"></script>
+  <script src="./pack.js"></script>
+</body>
+</html>

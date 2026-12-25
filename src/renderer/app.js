@@ -9,6 +9,7 @@ function lockBtn(key, ms=220){
 }
 
 $('btnHome').addEventListener('click', () => toggleHomeScreen());
+$('btnPack').addEventListener('click', () => window.sproutg.openPack());
 $('btnCompany').addEventListener('click', () => window.sproutg.openCompany());
 $('btnStats').addEventListener('click', () => { if (!lockBtn('stats')) return; window.sproutg.openStats(); });
 $('btnSettings').addEventListener('click', () => { if (!lockBtn('settings')) return; window.sproutg.openSettings(); });
@@ -168,7 +169,7 @@ initialDesktopSettings.then(s=>{
   applyDesktopSettings(s || { theme: 'dark-classic' });
 });
 
-  const APP_VERSION = '3.1.6';
+  const APP_VERSION = '3.2.0';
   document.getElementById('homeVersion').textContent = 'v' + APP_VERSION;
   const PAGE_KEY = 'FarmA.page';
   const HOME_RETURN_KEY = 'FarmA.homeReturnPage';

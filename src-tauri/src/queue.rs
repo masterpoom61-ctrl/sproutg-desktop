@@ -47,6 +47,10 @@ fn load(path: &Path) -> Res<V> {
         return Err("Контрольная сумма журнала не совпала. Отправка остановлена.".into());
     }
     let mut doc: V = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    if let Some(sealed) = doc.get("protectedItems") {
+        doc["items"] = crate::secrets::unseal(sealed)?;
+        doc.as_object_mut().unwrap().remove("protectedItems");
+    }
     validate(&doc)?;
     doc.as_object_mut().unwrap().remove("checksum");
     Ok(doc)
@@ -54,7 +58,17 @@ fn load(path: &Path) -> Res<V> {
 fn save(path: &Path, doc: &mut V) -> Res<()> {
     doc["revision"] = json!(doc["revision"].as_u64().unwrap_or_default() + 1);
     doc["writtenAt"] = json!(now());
-    let data = doc.to_string();
+    let data = if list(&doc["items"])
+        .iter()
+        .any(|x| x["payload"]["updates"]["F"].is_string())
+    {
+        let mut disk = doc.clone();
+        disk["protectedItems"] = crate::secrets::seal(&disk["items"])?;
+        disk["items"] = V::Null;
+        disk.to_string()
+    } else {
+        doc.to_string()
+    };
     wal::commit(path, &data, &wal::checksum(&data)).map_err(|e| e.to_string())
 }
 pub fn migrate(home: &Path, dir: &Path, old: &V) -> Res<()> {
@@ -320,7 +334,8 @@ impl Book {
             let out = self
                 .file
                 .with_file_name(format!("archive-{}.json", uuid::Uuid::new_v4()));
-            let saved = json!({"items":rows,"archivedAt":now()});
+            let saved =
+                json!({"protectedItems":crate::secrets::seal(&json!(rows))?,"archivedAt":now()});
             store::atomic(&out, &saved)?;
             if store::read(&out)? != saved {
                 return Err("Ошибка проверки архива".into());
@@ -517,6 +532,12 @@ impl Queue {
             if d.frozen.load(std::sync::atomic::Ordering::Acquire) {
                 return err("WRITE_GATE_CLOSED", "Подождите завершения сохранения");
             }
+            if payload
+                .get("packScope")
+                .is_some_and(|scope| s(scope) != profile.scope())
+            {
+                return err("PACK_SCOPE", "Подключение изменилось");
+            }
             book.add(&profile.endpoint(), action, payload)
         };
         let (x, rx) = match r {
@@ -528,6 +549,7 @@ impl Queue {
         let delay = match action {
             "o1.updateCells" | "mcc.updateCells" => 180,
             "mcc.updateProfileName" => 2000,
+            "pack.create" | "pack.mark" => 2500,
             "company.addRow" | "pass.updateCell" => 1500,
             _ => 500,
         };
@@ -643,6 +665,29 @@ mod tests {
         let mut book = Book::open(&dir, "sample".into()).unwrap();
         body(&mut book, &dir);
         fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn pack_survives_restart_without_plaintext_credentials() {
+        test(|b, dir| {
+            let create = json!({"id":"b4c00a54-e04a-494a-a3d1-1b18bbcb803d","geo":["AZ","ME","MN","KG","HU","ME","MN","KG"],"repeat":4});
+            let _ = b.add(URL, "pack.create", create.clone()).unwrap();
+            let _ = b
+                .add(URL, "o1.updateCells", row("F", "proxy-private-marker"))
+                .unwrap();
+            let _ = b
+                .add(URL, "pack.mark", json!({"id":create["id"],"name":"sample"}))
+                .unwrap();
+            assert!(!fs::read_to_string(dir.join(WAL))
+                .unwrap()
+                .contains("proxy-private-marker"));
+            let again = Book::open(dir, "sample".into()).unwrap();
+            assert_eq!(again.pending(), 3);
+            assert_eq!(again.doc["items"][0]["payload"], create);
+            assert_eq!(
+                again.doc["items"][1]["payload"]["updates"]["F"],
+                "proxy-private-marker"
+            );
+        })
     }
     #[test]
     fn receipt_after_restart() {

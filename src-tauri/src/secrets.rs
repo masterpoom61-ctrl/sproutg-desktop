@@ -18,7 +18,7 @@ use windows::{
     },
 };
 
-fn protect(value: &[u8], encrypt: bool) -> Res<Vec<u8>> {
+pub(crate) fn protect(value: &[u8], encrypt: bool) -> Res<Vec<u8>> {
     if value.is_empty() {
         return Ok(vec![]);
     }
@@ -253,4 +253,50 @@ fn scoped_profile_snapshot() {
     run("sheet-a", &req);
     req["action"] = json!("get");
     assert!(run("sheet-a", &req).is_null());
+}
+#[test]
+fn encrypted_pack_is_scoped_and_restores_order() {
+    let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    std::fs::create_dir(&dir).unwrap();
+    let pack =
+        json!({"id":"example","step":3,"rows":[{"name":"b","F":"private-marker"},{"name":"a"}]});
+    pack_cache(&dir, "first", &json!({"action":"put","pack":pack})).unwrap();
+    assert!(!std::fs::read_to_string(dir.join("pack-first.json"))
+        .unwrap()
+        .contains("private-marker"));
+    assert_eq!(
+        pack_cache(&dir, "other", &json!({"action":"get"})).unwrap(),
+        V::Null
+    );
+    assert_eq!(
+        pack_cache(&dir, "first", &json!({"action":"get"})).unwrap(),
+        pack
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+pub fn seal(value: &V) -> Res<V> {
+    Ok(json!(STANDARD.encode(protect(
+        &serde_json::to_vec(value).map_err(|e| e.to_string())?,
+        true
+    )?)))
+}
+pub fn unseal(value: &V) -> Res<V> {
+    let bytes = STANDARD
+        .decode(s(value))
+        .map_err(|_| "Ошибка чтения защищённых данных")?;
+    serde_json::from_slice(&protect(&bytes, false)?)
+        .map_err(|_| "Повреждены защищённые данные".into())
+}
+pub fn pack_cache(dir: &std::path::Path, scope: &str, request: &V) -> Res<V> {
+    let file = dir.join(format!("pack-{scope}.json"));
+    match s(&request["action"]) {
+        "get" if !file.exists() => Ok(V::Null),
+        "get" => unseal(&crate::store::read(&file)?["body"]),
+        "put" if request["pack"]["id"].is_string() => {
+            let body = seal(&request["pack"])?;
+            crate::store::atomic(&file, &json!({"body":body}))?;
+            Ok(json!(true))
+        }
+        _ => Err("Неверный формат заготовки".into()),
+    }
 }

@@ -13,7 +13,7 @@ pub fn send(app: &AppHandle, label: &str, event: &str, value: &V) {
     }
 }
 pub fn all(app: &AppHandle, event: &str, value: &V) {
-    for label in ["main", "settings", "stats", "company"] {
+    for label in ["main", "settings", "stats", "company", "pack"] {
         send(app, label, event, value)
     }
 }
@@ -55,6 +55,14 @@ pub fn open(app: &AppHandle, label: &str) -> Res<()> {
             785.,
             540.,
             430.,
+        ),
+        "pack" => (
+            "src/pack/index.html",
+            "Заготовка · SproutG",
+            660.,
+            720.,
+            360.,
+            400.,
         ),
         "company" => (
             "src/company/index.html",
@@ -100,7 +108,7 @@ pub fn open(app: &AppHandle, label: &str) -> Res<()> {
         .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny);
     let window = builder.build().map_err(|e| e.to_string())?;
     let _ = placement::restore(&window, (width, height), (min_width, min_height));
-    if label == "main" {
+    if matches!(label, "main" | "pack") {
         let _ = window.set_zoom(settings["zoom"].as_f64().unwrap_or(1.));
     }
     if !d.test {
@@ -131,10 +139,10 @@ pub fn apply(app: &AppHandle, partial: &V) -> Res<V> {
         .lock()
         .unwrap()
         .merge(partial)?;
-    for label in ["main", "stats", "settings", "company"] {
+    for label in ["main", "stats", "settings", "company", "pack"] {
         if let Some(w) = app.get_webview_window(label) {
             let _ = w.set_always_on_top(settings["alwaysOnTop"] == true);
-            if label == "main" {
+            if matches!(label, "main" | "pack") {
                 let _ = w.set_zoom(settings["zoom"].as_f64().unwrap_or(1.));
             }
         }
@@ -168,7 +176,7 @@ pub async fn barrier(app: &AppHandle, reason: &str) -> Res<()> {
 }
 async fn prepare(app: &AppHandle, reason: &str) -> Res<()> {
     let d = app.state::<Desktop>();
-    for label in ["main", "company"] {
+    for label in ["main", "company", "pack"] {
         let Some(w) = app.get_webview_window(label) else {
             continue;
         };
@@ -247,7 +255,7 @@ pub fn on_close(w: &tauri::Window, event: &tauri::WindowEvent) {
         return;
     };
     let app = w.app_handle().clone();
-    if w.label() != "main" && w.label() != "company" {
+    if w.label() != "main" && w.label() != "company" && w.label() != "pack" {
         if let Some(window) = app.get_webview_window(w.label()) {
             placement::save(&window);
         }
@@ -261,6 +269,10 @@ pub fn on_close(w: &tauri::Window, event: &tauri::WindowEvent) {
             api.prevent_close();
             let _ = w.hide();
             let _ = w.set_skip_taskbar(true);
+        }
+        "pack" => {
+            api.prevent_close();
+            send(&app, "pack", "native-close-request", &V::Null);
         }
         "company" => {
             api.prevent_close();

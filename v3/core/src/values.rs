@@ -115,6 +115,30 @@ pub(crate) fn normalize(action: &str, raw: &V) -> Option<V> {
                 json!({"row":row,"col":col,"value":clean(&raw["value"]),"identity":{"expectedValue":clean(expected)}}),
             )
         }
+        "pack.create" | "pack.mark" => {
+            let id = raw["id"].as_str()?;
+            if id.len() != 36 || !id.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-') {
+                return None;
+            }
+            if action == "pack.mark" {
+                let name = clean(&raw["name"]);
+                return (!name.is_empty()).then(|| json!({"id":id,"name":name}));
+            }
+            let geo = raw["geo"].as_array()?;
+            let repeat = number(&raw["repeat"])?;
+            if !matches!(geo.len(), 6 | 8 | 10)
+                || !(1..=100).contains(&repeat)
+                || geo.iter().any(|v| {
+                    let code = v.as_str().unwrap_or_default();
+                    code.len() != 2
+                        || !code.bytes().all(|c| c.is_ascii_uppercase())
+                        || geo.iter().filter(|x| *x == v).count() > 2
+                })
+            {
+                return None;
+            }
+            Some(json!({"id":id,"geo":geo,"repeat":repeat}))
+        }
         "company.addRow" => {
             let values: Vec<_> = raw["values"].as_array()?.iter().map(clean).collect();
             let digits = |s: &str| s.len() == 9 && s.bytes().all(|c| c.is_ascii_digit());

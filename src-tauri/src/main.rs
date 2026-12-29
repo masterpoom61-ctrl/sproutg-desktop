@@ -127,6 +127,29 @@ fn read_action(name: &str) -> bool {
             | "company.checkDuplicate"
     )
 }
+fn o1_list(action: &str) -> bool {
+    matches!(
+        action,
+        "o1.groupDateList" | "o1.workLists" | "o1.cleanupList" | "o1.lists"
+    )
+}
+
+fn read_timeout(call: &V) -> u64 {
+    let action = s(&call["action"]);
+    if action.starts_with("pack.") || action == "mcc.profile" {
+        90
+    } else if o1_list(action)
+        || action == "o1.profileByRow"
+        || call["calls"]
+            .as_array()
+            .is_some_and(|calls| calls.iter().any(|c| c["action"] == "o1.profileByRow"))
+    {
+        60
+    } else {
+        30
+    }
+}
+
 async fn api(app: &AppHandle, op: &str, args: &V) -> V {
     let d = app.state::<Desktop>();
     let action = s(&args[0]);
@@ -162,13 +185,13 @@ async fn api(app: &AppHandle, op: &str, args: &V) -> V {
         }
         return result;
     };
-    let timeout = if action.starts_with("pack.") || action == "mcc.profile" {
-        90
-    } else {
-        30
-    };
+    let timeout = read_timeout(&call);
     let mut result = d.cloud.call(app, call.clone(), timeout, false).await;
-    if ["LOCK_TIMEOUT", "LOCK_BUSY"].contains(&s(&result["code"])) {
+    // Grouped profile reads retry in the renderer, where we can skip closed
+    // tabs and split slow batches. Only retry standalone list reads here.
+    if ["LOCK_TIMEOUT", "LOCK_BUSY"].contains(&s(&result["code"]))
+        || (o1_list(action) && matches!(s(&result["code"]), "BRIDGE_TIMEOUT" | "BRIDGE_ERROR"))
+    {
         tokio::time::sleep(Duration::from_millis(650)).await;
         result = d.cloud.call(app, call.take(), timeout, false).await;
     }
@@ -548,5 +571,27 @@ fn main() {
                 .show();
         }
         std::process::exit(1)
+    }
+}
+
+#[cfg(test)]
+mod read_tests {
+    use super::*;
+    #[test]
+    fn filter_reads_use_the_long_deadline_even_in_batches() {
+        for action in [
+            "o1.groupDateList",
+            "o1.workLists",
+            "o1.cleanupList",
+            "o1.profileByRow",
+        ] {
+            assert_eq!(read_timeout(&json!({"action":action})), 60);
+        }
+        assert_eq!(
+            read_timeout(&json!({"type":"API_BATCH","calls":[{"action":"o1.profileByRow"}]})),
+            60
+        );
+        assert_eq!(read_timeout(&json!({"action":"mcc.profile"})), 90);
+        assert_eq!(read_timeout(&json!({"action":"meta.config"})), 30);
     }
 }

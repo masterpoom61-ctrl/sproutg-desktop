@@ -1,4 +1,4 @@
-# SproutG 3.2.1
+# SproutG 3.2.2
 
 «Заготовка» в верхней панели открывает конструктор паков O1, заполнение по GEO и список ручного создания в Octo. Для модуля требуется SproutG.Web 3.2.1 с включённым сервисом Google Sheets. Обновите существующее развёртывание закрытым комплектом сервера. Настройки подключения сохраняются.
 
@@ -75,7 +75,7 @@ On a clean installation, enter the Apps Script Web App deployment URL or ID. A W
 ```bash
 npm run dist:win -- --publish never
 npm run check:update
-node scripts/validate-release.js --dir dist --tag v3.2.1
+node scripts/validate-release.js --dir dist --tag v3.2.2
 ```
 
 ## Release With GitHub Auto-Update

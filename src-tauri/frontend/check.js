@@ -113,6 +113,22 @@
     assert(tabNames()==='One BG,Two BY','group order '+tabNames());
     await wait(500);
     assert(tabNames()==='One BG,Two BY','group after refresh');
+    document.querySelector('[data-app-action="loadWork"][data-app-value="today"]').click();
+    const work='#workList .workGroupActions button:not(:disabled)';
+    for(let i=0;i<60 && !document.querySelector(work);i++)await wait(50);
+    assert(document.querySelector(work),'work list after timeout');
+    document.querySelector(work).click();
+    document.querySelector(work).click();
+    const expected=Array.from({length:9},(_,i)=>'Test '+(71+i)+' ME').join(',');
+    const failed='#tabsBar .loadFailed';
+    for(let i=0;i<100 && !document.querySelector(failed);i++)await wait(50);
+    assert(tabNames()===expected && document.querySelectorAll(failed).length===7,'preserve tabs after reset '+tabNames());
+    document.querySelector(failed).click();
+    assert(document.querySelector('#out .o1LoadingCard button'),'retry available');
+    document.querySelector('#out .o1LoadingCard button').click();
+    for(let i=0;i<80 && document.querySelector('#tabsBar .tabSpinner');i++)await wait(50);
+    assert(tabNames()===expected && !document.querySelector('#tabsBar .tabSpinner, #tabsBar .loadFailed'),'work tabs recovered');
+    assert(document.querySelector('#profilePill').textContent==='Test 73 ME','selection after retry');
     document.getElementById('btnHome').click();
   }
   async function checkMccNavigation(api) {
@@ -283,7 +299,7 @@
       return send({ok:true,page:location.pathname,placement:true});
     }
     const a=window.sproutg;
-    assert(document.getElementById('homeVersion').textContent==='v3.2.1','version');
+    assert(document.getElementById('homeVersion').textContent==='v3.2.2','version');
     assert(document.querySelectorAll('#pageSelector .sectionLink').length===3,'home');
     assert(document.querySelectorAll('#pageMcc .filtersGrid').length===0,'filters');
     assert(!document.querySelector('[onclick]'),'inline click handler');

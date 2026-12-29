@@ -169,7 +169,7 @@ initialDesktopSettings.then(s=>{
   applyDesktopSettings(s || { theme: 'dark-classic' });
 });
 
-  const APP_VERSION = '3.2.1';
+  const APP_VERSION = '3.2.2';
   document.getElementById('homeVersion').textContent = 'v' + APP_VERSION;
   const PAGE_KEY = 'FarmA.page';
   const HOME_RETURN_KEY = 'FarmA.homeReturnPage';
@@ -281,7 +281,7 @@ initialDesktopSettings.then(s=>{
   const O1_SAVE_TIMEOUT_MS = 30000;
   const MCC_SAVE_TIMEOUT_MS = 30000;
   const PENDING_REPLAY_AFTER_FAILURE_MS = 180;
-  const O1_PROFILE_BATCH_SIZE = 8;
+  let loadingO1Group = null;
   const O1_REFRESH_COLS = new Set(['AZ','BI','BW','CF','BA','BJ','BP','BX','CG','BO','AE','O','AQ','BC','BN','BQ','BZ','D']);
   const _o1RowPendingWrites = new Map();
   const _o1LocalValuesByRow = new Map();
@@ -2478,6 +2478,17 @@ initialDesktopSettings.then(s=>{
       <div class="o1LoadingSpinner" aria-hidden="true"></div>
       <div class="o1LoadingText">Загрузка аккаунта…</div>
     `;
+    const error = tabData[activeTabKey]?.__loadError;
+    if(error){
+      card.querySelector('.o1LoadingSpinner').remove();
+      card.querySelector('.o1LoadingText').textContent = error;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'btn';
+      button.textContent = 'Повторить загрузку';
+      button.addEventListener('click',retryO1Group);
+      card.appendChild(button);
+    }
     out.appendChild(card);
   }
 
@@ -2616,7 +2627,13 @@ initialDesktopSettings.then(s=>{
           renderTabs();
         }
       });
-      if(p?.__loading){
+      if(p?.__loadError){
+        pill.classList.add('loadFailed');
+        pill.title=p.__loadError;
+        const mark=document.createElement('b');
+        mark.textContent='!';
+        pill.appendChild(mark);
+      }else if(p?.__loading){
         const spin=document.createElement('span');
         spin.className='tabSpinner';
         spin.setAttribute('aria-hidden', 'true');
@@ -2672,6 +2689,7 @@ initialDesktopSettings.then(s=>{
       document.getElementById('out').innerHTML='';
       clearClosedO1WorkSession_();
       if(current && current.__loading){
+        current=null;
         showO1LoadingPlaceholder();
         updateHeader();
       } else if(current){
@@ -2686,6 +2704,7 @@ initialDesktopSettings.then(s=>{
 
   function clearAllTabs(){
     ++o1SearchGeneration;
+    loadingO1Group=null;
     const pending = Array.from(_o1RowPendingWrites.values())
       .reduce((sum, entry)=>sum + Number(entry?.count || 0), 0);
     if(pending > 0) toast('Сохранение продолжится в фоне');
@@ -3240,6 +3259,8 @@ initialDesktopSettings.then(s=>{
         if(tabData[targetKey] !== loadingTab || !data?.groups || !data.row) return;
         Object.assign(loadingTab,mergeO1LocalValues_(data));
         delete loadingTab.__loading;
+        delete loadingTab.__loadError;
+        delete loadingTab.__expectedName;
         if(activeTabKey === targetKey){
           document.getElementById('profile').value = expectedProfileName;
           activateTab(targetKey);
@@ -3249,7 +3270,10 @@ initialDesktopSettings.then(s=>{
       else if(opts.readSnapshot !== false) readingCache = snapshotRequest('get','O1',expectedProfileName).then(showCached);
     }
 
-    const loadJob = (request) => new Promise((resolve) => {
+    const identity = expectedProfileName ? {profileName:expectedProfileName} : undefined;
+    const readOne = (onSuccess,onFailure) => google.script.run
+      .withSuccessHandler(onSuccess).withFailureHandler(onFailure).getProfileByRow(row, identity);
+    const loadJob = (reply) => new Promise((resolve) => {
       if(tabData[targetKey] !== loadingTab){ resolve(); return; }
       const onSuccess = res=>{
         try{
@@ -3364,12 +3388,22 @@ initialDesktopSettings.then(s=>{
           resolve();
         }
       };
-      const identity = expectedProfileName ? { profileName:expectedProfileName } : undefined;
-      if(request) request({ row, identity }, onSuccess, onFailure);
-      else google.script.run.withSuccessHandler(onSuccess).withFailureHandler(onFailure).getProfileByRow(row, identity);
+      if(bulk) onSuccess(reply);
+      else readOne(onSuccess,onFailure);
     });
-    if(bulk) bulk.push(loadJob);
-    else if(opts?.fromHistory) Promise.resolve(readingCache).then(()=>loadJob());
+    if(bulk){
+      bulk.push({
+        payload:{row,identity},
+        active:()=>tabData[targetKey] === loadingTab,
+        complete:loadJob,
+        failed(result){
+          if(!loadingTab.__loading) return loadJob(result);
+          loadingTab.__expectedName = expectedProfileName;
+          loadingTab.__loadError = apiErrorText(result,'Не удалось загрузить профиль');
+          if(activeTabKey === targetKey) showO1LoadingPlaceholder();
+        }
+      });
+    }else if(opts?.fromHistory) Promise.resolve(readingCache).then(()=>loadJob());
     else o1OpenQueue = o1OpenQueue.then(()=>loadJob(), ()=>loadJob());
   }
 
@@ -3706,6 +3740,9 @@ initialDesktopSettings.then(s=>{
       allItems.push({ row, profileName });
     }
     if(!allItems.length) return;
+    const signature = JSON.stringify([navBase?.key,navBase?.stage,allItems]);
+    if(loadingO1Group?.signature === signature && openTabs.length === allItems.length) return;
+    setError('');
     profileHistory?.group(allItems, navBase);
     clearAllTabs();
     const bulk = [];
@@ -3722,37 +3759,31 @@ initialDesktopSettings.then(s=>{
     });
     renderTabs();
     toast('Загрузка во вкладки…');
-    const load = async ()=>{
-      for(let offset = 0; offset < bulk.length; offset += O1_PROFILE_BATCH_SIZE){
-        await loadO1ProfileBatch_(bulk.slice(offset, offset + O1_PROFILE_BATCH_SIZE));
-        renderTabs();
-      }
-    };
-    o1OpenQueue = o1OpenQueue.then(load, load);
+    runO1Group(bulk,signature);
   }
 
-  async function loadO1ProfileBatch_(jobs){
-    const requests = [];
-    const pending = jobs.map(job=>job((payload, onSuccess, onFailure)=>{
-      requests.push({ payload, onSuccess, onFailure });
-    }));
-    if(!requests.length) return;
-    let results;
-    try{
-      const response = await window.sproutgApi.batchApi(requests.map(({ payload }, id)=>({
-        id:String(id), action:'o1.profileByRow', payload
-      })), { timeoutMs:60000 });
-      if(response?.ok && Array.isArray(response.data)){
-        results = new Map(response.data.map(item=>[String(item.id), item.result]));
-      }
-    }catch(_error){}
-    for(const [index, request] of requests.entries()){
-      const result = results?.get(String(index));
-      if(result) request.onSuccess(result);
-      else google.script.run.withSuccessHandler(request.onSuccess)
-        .withFailureHandler(request.onFailure).getProfileByRow(request.payload.row, request.payload.identity);
+  function retryO1Group(){
+    const bulk = [];
+    for(const key of openTabs){
+      const tab = tabData[key];
+      if(!tab?.__loadError) continue;
+      const navInfo = tabNav[key];
+      delete tabData[key];
+      openByRow(tab.row, {
+        navInfo, expectedProfileName:tab.__expectedName, focus:key === activeTabKey, bulk
+      });
     }
-    await Promise.all(pending);
+    renderTabs();
+    if(bulk.length) runO1Group(bulk);
+  }
+
+  async function runO1Group(bulk,signature){
+    const group = loadingO1Group = {signature};
+    try{
+      await window.loadO1Group(bulk, window.sproutgApi, renderTabs);
+    }finally{
+      if(loadingO1Group === group) loadingO1Group = null;
+    }
   }
 
   function refreshColors(opts = {}){

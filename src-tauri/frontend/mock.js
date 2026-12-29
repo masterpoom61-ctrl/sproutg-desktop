@@ -1,4 +1,8 @@
 // Offline HTML Service stub. The unmodified, private Index.html runs the actual transport.
+let workListReads=0;
+let groupReads=0;
+const timeout={ok:false,code:'BRIDGE_TIMEOUT',error:'Google не ответил вовремя'};
+const testCard=p=>({ok:true,data:{row:p.row,profileName:p.identity.profileName,groups:[]}});
 const cells=new Map();
 const packs=new Map();
 function mockPack(action,p){
@@ -34,6 +38,12 @@ window.google={script:{get run(){
           return result;
         });
         ok({ok:true,data:{results}});
+      }else if(action==='o1.workLists' && p.mode==='today'){
+        if(!workListReads++)return ok(timeout);
+        const items=Array.from({length:9},(_,i)=>({row:i+71,profileName:'Test '+(i+71)+' ME'}));
+        ok({ok:true,data:{mode:'today',groups:{'Ads Видео':items}}});
+      }else if(action==='o1.profileByRow' && p.row>=71 && p.row<=79){
+        ok(testCard(p));
       }else if(action==='o1.groupDateList'){
         ok({ok:true,data:{items:[{row:52,profileName:'Two BY'},{row:51,profileName:'One BG'}]}});
       }else if((action==='o1.profileByName' && p.profileName==='Card BG') || (action==='o1.profileByRow' && p.row===45)){
@@ -58,6 +68,11 @@ window.google={script:{get run(){
       }else ok({ok:true,version:'3.0.0',data:{items:[],name:action,profile:p.profileName||'',rows:[],pools:{},fields:[],accounts:[]}});
     },
     apiBatch(calls){
+      if(calls[0]?.action==='o1.profileByRow' && calls[0].payload.row>=71){
+        if(!groupReads++)return ok(timeout);
+        if(groupReads===2)return ok({ok:true,data:[{id:calls[1].id,result:testCard(calls[1].payload)}]});
+        if(groupReads===3)return ok({ok:false,code:'BRIDGE_RESET',error:'Соединение было прервано'});
+      }
       ok({ok:true,data:calls.map(c=>({id:c.id,result:{ok:true,data:c.action.startsWith("pack.")?mockPack(c.action,c.payload):c.action==='o1.profileByRow'
         ? {row:c.payload.row,profileName:c.payload.identity.profileName,groups:[]}
         : {name:c.action}}}))});

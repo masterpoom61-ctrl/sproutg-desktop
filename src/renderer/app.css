@@ -618,6 +618,12 @@ body{
     .tabPill.is-loading{
       opacity:.96;
     }
+    #tabsBar .tabPill.loadFailed{
+      border-color:var(--danger, #ef7777);
+    }
+    #tabsBar .loadFailed b{
+      color:var(--danger, #ef7777);
+    }
     .tabSpinner{
       width:13px;
       height:13px;
